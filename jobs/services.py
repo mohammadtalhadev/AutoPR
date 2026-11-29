@@ -1,0 +1,143 @@
+from django.db import transaction
+from django.utils import timezone
+from rest_framework.exceptions import Throttled, ValidationError
+
+from github_integration.client import GitHubError, get_issue
+from github_integration.models import GitHubAccount
+from llm.models import LLMProvider
+
+from .models import (
+    Job,
+    JobEvent,
+    PullRequest,
+    get_max_jobs_per_day,
+)
+from .quotas import check_monthly_plan_quota
+
+
+def check_daily_job_limit(user):
+    limit = get_max_jobs_per_day()
+    used = Job.objects.filter(
+        user=user, created_at__date=timezone.now().date()
+    ).count()
+    if used >= limit:
+        raise Throttled(
+            detail=(
+                f"Daily job limit reached ({limit} jobs). "
+                "Resets tomorrow (UTC)."
+            )
+        )
+
+
+def resolve_job_provider(user, selected_provider):
+    if selected_provider is not None:
+        return selected_provider
+    return LLMProvider.objects.filter(user=user, is_default=True).first()
+
+
+def create_job_from_serializer(
+    serializer,
+    user,
+    *,
+    get_issue_fn=get_issue,
+    delay_fn=None,
+):
+    check_daily_job_limit(user)
+    check_monthly_plan_quota(user)
+    repo = serializer.validated_data["repository"]
+    issue_number = serializer.validated_data.get("issue_number")
+    provider = resolve_job_provider(
+        user, serializer.validated_data.pop("llm_provider", None)
+    )
+    base_branch = (
+        serializer.validated_data.get("base_branch") or repo.default_branch
+    )
+    save_kwargs = {
+        "user": user,
+        "base_branch": base_branch,
+        "llm_provider": provider,
+    }
+    if issue_number is not None:
+        account = GitHubAccount.objects.filter(user=user).first()
+        if account is None:
+            raise ValidationError({"issue_number": "Connect GitHub first."})
+        try:
+            issue = get_issue_fn(
+                account.get_access_token(), repo.full_name, issue_number
+            )
+        except GitHubError as exc:
+            raise ValidationError(
+                {
+                    "issue_number": (
+                        f"Could not fetch issue #{issue_number} "
+                        f"from GitHub: {exc}"
+                    )
+                }
+            )
+        save_kwargs.update(
+            source=Job.Source.ISSUE,
+            task_title=issue["title"],
+            task_body=issue["body"] or "",
+        )
+    else:
+        save_kwargs["source"] = Job.Source.PROMPT
+
+    with transaction.atomic():
+        job = serializer.save(**save_kwargs)
+        JobEvent.objects.create(
+            job=job,
+            seq=1,
+            level="INFO",
+            message=f"Job queued for {repo.full_name}",
+        )
+        if delay_fn is not None:
+            transaction.on_commit(lambda: delay_fn(str(job.id)))
+    return job
+
+
+def create_retry_job(original, user, *, delay_fn=None):
+    with transaction.atomic():
+        job = Job.objects.create(
+            user=user,
+            repository=original.repository,
+            source=original.source,
+            issue_number=original.issue_number,
+            task_title=original.task_title,
+            task_body=original.task_body,
+            base_branch=original.base_branch,
+            max_attempts=original.max_attempts,
+            budget_usd=original.budget_usd,
+            llm_provider=original.llm_provider,
+            parent=original,
+        )
+        JobEvent.objects.create(
+            job=job,
+            seq=1,
+            level="INFO",
+            message=f"Job queued for {original.repository.full_name}",
+        )
+        if delay_fn is not None:
+            transaction.on_commit(lambda: delay_fn(str(job.id)))
+    return job
+
+
+def refresh_open_prs_for_user(user, *, refresh_fn):
+    open_prs = list(
+        PullRequest.objects.filter(
+            repository__owner=user, state=PullRequest.State.OPEN
+        ).select_related("repository")
+    )
+    account = GitHubAccount.objects.filter(user=user).first()
+    if account is None:
+        token = None
+    else:
+        try:
+            token = account.get_access_token()
+        except ValueError:
+            token = None
+    account_tokens = {user.id: token}
+    updated = []
+    for pr in open_prs:
+        if refresh_fn(pr, account_tokens=account_tokens):
+            updated.append(str(pr.id))
+    return updated
