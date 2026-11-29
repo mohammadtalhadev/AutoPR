@@ -1,0 +1,156 @@
+# AutoPR
+
+AutoPR turns GitHub issues and task prompts into tested, ready-to-review pull requests. It clones the target repository, selects relevant files, applies scoped edits with your configured LLM provider, runs the repository's setup and test suite inside an isolated Docker container, opens a pull request, and handles `@autopr` follow-up revision comments via GitHub webhooks.
+
+## Features
+
+- **Autonomous Issue-to-PR Pipeline (`agent/`, `git_ops/`, `sandbox/`)**
+  - Executes multi-stage jobs (`CLONING` -> `BASELINE_TESTS` -> `CONTEXT` -> `CODING` -> `TESTING` -> `COMMITTING` -> `PUBLISHING`).
+  - Retries failed edit/test attempts up to the configured `max_attempts` within the job cost budget (`budget_usd`), enforcing file-edit safety checks (no symlink traversal, protected config/.env guards).
+  - Caches repository Docker setup environments cleanly and prunes stale sandbox containers.
+- **PR Comment Revisions (`github_integration/`, `jobs/`)**
+  - Listens for GitHub `issue_comment`, `pull_request_review_comment`, and `pull_request` webhook events on `/api/webhooks/github/` with HMAC-SHA256 signature verification.
+  - Triggers `REVISION` jobs when an authorized collaborator (`admin`/`write`) mentions `@autopr` on an open PR, pushing updated commits directly to the PR branch and replying on the thread.
+- **Bring Your Own LLM (`llm/`)**
+  - Supports any OpenAI-compatible API endpoint with Fernet-encrypted API keys at rest, SSRF host/IP validation, token/cost tracking per call, and quick connectivity testing.
+- **Account, Security & Usage Controls (`accounts/`, `jobs/`)**
+  - Email-based authentication with SimpleJWT access/refresh tokens, refresh-token blacklisting on password change/reset, email verification tokens, and per-endpoint DRF throttling.
+  - Per-plan monthly job quotas (`FREE`: 10/month, `PRO`: 100/month, `TEAM`: unlimited) alongside configurable daily job count (`MAX_JOBS_PER_DAY`) and daily LLM spend caps (`DAILY_COST_LIMIT_USD`).
+- **Real-Time Dashboard (`frontend/`)**
+  - React + TypeScript + Vite SPA streaming live job events over Django Channels WebSockets (`/ws/jobs/<job_id>/`), plus diff views, LLM call breakdowns, repository config detection, PR tracking, webhook deliveries, and system health diagnostics.
+
+## Tech Stack
+
+- **Backend:** Python 3.12, Django 5.2, Django REST Framework, SimpleJWT, Django Channels, Daphne, Celery
+- **Infrastructure:** Redis (Celery broker/results, Channels layer, Django cache), PostgreSQL (or SQLite for local development), Docker
+- **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4, React Router v7
+
+## Repository Structure
+
+```text
+AutoPR/
+├── accounts/             # Custom email User model, JWT auth, password reset, email verification
+├── agent/                # Edit parsing, prompts, file selection, PR publishing pipeline
+├── config/               # Django settings, ASGI/WSGI entrypoints, Celery config, URL routing
+├── frontend/             # React + TypeScript + Vite web application
+├── git_ops/              # Temporary git workspace manager and authenticated push operations
+├── github_integration/   # GitHub OAuth flow, Fernet crypto helpers, GitHub API client & webhooks
+├── jobs/                 # Job, PullRequest, PRComment, LLMCall, WorkspaceSettings models & tasks
+├── llm/                  # BYOK LLM provider registry, SSRF guards, OpenAI-compatible wrapper
+├── repositories/         # Repository sync, config auto-detection, webhook lifecycle
+├── sandbox/              # Isolated Docker execution runner and image/container pruning
+├── Dockerfile            # Multi-stage production image running Daphne (ASGI)
+├── docker-compose.yml    # PostgreSQL, Redis, and optional web/worker/beat app profile
+├── .env.example          # Environment variable template
+└── requirements.txt      # Python dependencies
+```
+
+## Quick Start (Local Development)
+
+### Prerequisites
+
+- Python 3.12+
+- Node.js 20+ (22 LTS recommended)
+- Docker Desktop (for Redis and isolated sandbox test execution)
+
+### 1. Backend Setup
+
+```powershell
+# Clone and enter the repository
+git clone https://github.com/mohammadtalhadev/AutoPR.git
+cd AutoPR
+
+# Create virtual environment and install dependencies
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+# Configure environment
+Copy-Item .env.example .env
+```
+
+Generate keys for `.env` (at minimum `DJANGO_SECRET_KEY` and `TOKEN_ENCRYPTION_KEY`):
+
+```powershell
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Start Redis and run database migrations:
+
+```powershell
+docker compose up -d redis
+python manage.py migrate
+```
+
+Run the backend processes in separate terminals:
+
+```powershell
+# Terminal 1: ASGI HTTP + WebSocket server
+python manage.py runserver
+
+# Terminal 2: Celery worker
+celery -A config worker -l info
+
+# Terminal 3 (optional): Celery beat scheduler (stuck-job reaper & PR sync)
+celery -A config beat -l info
+```
+
+### 2. Frontend Setup
+
+```powershell
+cd frontend
+npm ci
+npm run dev
+```
+
+By default the backend runs on `http://127.0.0.1:8000` and the Vite dev server runs on `http://localhost:5173`. Set `VITE_API_URL` in `frontend/.env` if your backend is hosted elsewhere.
+
+## Docker Compose (Full Stack)
+
+To run PostgreSQL, Redis, Daphne (`web`), Celery (`worker`), and Celery Beat (`beat`) together using the built-in `app` profile:
+
+```powershell
+Copy-Item .env.example .env
+# Fill in DJANGO_SECRET_KEY, TOKEN_ENCRYPTION_KEY, GitHub OAuth/webhook secrets, etc.
+docker compose --profile app up --build -d
+docker compose --profile app exec web python manage.py migrate
+```
+
+## Key API Endpoints
+
+| Prefix / Route | Purpose |
+| :--- | :--- |
+| `/api/auth/` | Registration, JWT login/refresh, profile, password change/reset, email verification |
+| `/api/github/` | GitHub OAuth connect/callback and connection teardown |
+| `/api/webhooks/github/` | Signed GitHub webhook receiver (`pull_request`, `issue_comment`, `pull_request_review_comment`) |
+| `/api/webhooks/deliveries/` | Webhook delivery history scoped to the caller's repositories |
+| `/api/repos/` | Repo sync, enable/disable, `detect-config`, webhook reinstall, setup cache clearing |
+| `/api/llm-providers/` | CRUD and connectivity test for BYOK LLM providers |
+| `/api/jobs/` | Create, list, inspect diffs/attempts/events/LLM calls, cancel, and retry jobs |
+| `/api/pull-requests/` | Tracked PRs, tracked `@autopr` comments, and manual PR state refresh |
+| `/api/usage/` | Token, cost, and model usage summaries |
+| `/api/limits/` | Active plan quotas, monthly usage, and workspace caps (`staff` editable) |
+| `/api/health/` | Database, Redis cache, Celery worker, and Docker daemon health check |
+| `/ws/jobs/<job_id>/` | Authenticated WebSocket stream for live job events |
+
+## Running Tests & Checks
+
+Backend:
+
+```powershell
+python manage.py check
+python manage.py makemigrations --check --dry-run
+python manage.py test
+```
+
+Frontend:
+
+```powershell
+cd frontend
+npm run lint
+npm run build
+```
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
