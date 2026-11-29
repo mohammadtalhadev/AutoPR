@@ -1,0 +1,16 @@
+Django==5.2.19
+djangorestframework==3.18.3
+djangorestframework-simplejwt==5.5.1
+django-cors-headers==4.9.0
+python-dotenv==1.2.4
+psycopg[binary]==3.3.9
+requests==2.34.2
+cryptography==50.0.2
+celery==5.7.0
+redis==8.2.0
+packaging==26.4
+openai==3.59.0
+channels==4.3.2
+channels-redis==4.3.0
+daphne==4.2.1
+docker==7.1.0
