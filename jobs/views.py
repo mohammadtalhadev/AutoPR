@@ -19,6 +19,7 @@ from github_integration.client import get_issue
 from .models import (
     Job,
     LLMCall,
+    PRComment,
     PullRequest,
     WorkspaceSettings,
 )
@@ -30,6 +31,7 @@ from .serializers import (
     JobSerializer,
     LimitsPatchSerializer,
     LLMCallSerializer,
+    PRCommentSerializer,
     PullRequestDetailSerializer,
     PullRequestSerializer,
 )
@@ -39,7 +41,12 @@ from .services import (
     create_retry_job,
     refresh_open_prs_for_user,
 )
-from .tasks import refresh_one_pr, run_job
+from .tasks import (
+    _start_revision_job,
+    evaluate_pr_comment_reason,
+    refresh_one_pr,
+    run_job,
+)
 
 
 class PullRequestViewSet(
@@ -66,6 +73,77 @@ class PullRequestViewSet(
             request.user, refresh_fn=refresh_one_pr
         )
         return Response({"updated": updated})
+
+    @action(detail=True, methods=["post"], url_path="retry-comment")
+    def retry_comment(self, request, pk=None):
+        pr = self.get_object()
+        raw_id = request.data.get("comment_id")
+        if isinstance(raw_id, bool):
+            return Response(
+                {"detail": "comment_id must be a valid integer."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            comment_id = int(raw_id)
+        except (TypeError, ValueError):
+            return Response(
+                {"detail": "comment_id must be a valid integer."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        comment = pr.comments.filter(id=comment_id).first()
+        if comment is None:
+            return Response(
+                {"detail": "Comment not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if comment.status == PRComment.Status.QUEUED or comment.job_id is not None:
+            return Response(
+                {"detail": "This comment already triggered a revision job."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        reason = evaluate_pr_comment_reason(
+            pr, comment.author_login, comment.body
+        )
+        if reason is not None:
+            if comment.ignore_reason != reason:
+                comment.ignore_reason = reason
+                comment.save(update_fields=["ignore_reason"])
+            if reason == "revision job already running":
+                code = status.HTTP_409_CONFLICT
+            elif reason in (
+                "daily job limit reached",
+                "monthly plan quota reached",
+            ):
+                code = status.HTTP_429_TOO_MANY_REQUESTS
+            else:
+                code = status.HTTP_400_BAD_REQUEST
+            return Response(
+                {"detail": f"Cannot trigger revision: {reason}."},
+                status=code,
+            )
+        original = (
+            Job.objects.filter(pull_request=pr).order_by("created_at").first()
+        )
+        job = _start_revision_job(
+            pr,
+            comment.github_comment_id,
+            comment.author_login,
+            comment.body,
+            original,
+        )
+        if job is None:
+            return Response(
+                {"detail": "This comment already triggered a revision job."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        comment.refresh_from_db()
+        return Response(
+            {
+                "comment": PRCommentSerializer(comment).data,
+                "job_id": str(job.id),
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 class UsageView(APIView):

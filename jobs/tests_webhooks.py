@@ -10,7 +10,7 @@ from django.db import IntegrityError
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from github_integration.client import GitHubError
+from github_integration.client import BOT_COMMENT_MARKER, GitHubError
 from github_integration.models import GitHubAccount, WebhookDelivery
 from jobs.models import Job, PRComment, PullRequest
 from jobs.tasks import handle_github_event
@@ -244,13 +244,80 @@ class HandleGithubEventTests(TestCase):
         self.assertEqual(row.status, PRComment.Status.IGNORED)
         self.assertEqual(row.ignore_reason, "no trigger word")
 
-    def test_bots_own_comment_is_ignored(self):
-        self._deliver(
+    def test_owner_comment_triggers_revision_job(self):
+        _, mock_perm, mock_run_job = self._handle(
             "issue_comment", self._comment_payload("@autopr fix it", author="me")
+        )
+        mock_perm.assert_not_called()
+        row = PRComment.objects.get()
+        self.assertEqual(row.status, PRComment.Status.QUEUED)
+        self.assertEqual(row.ignore_reason, "")
+        job = Job.objects.get(kind=Job.Kind.REVISION)
+        self.assertEqual(row.job, job)
+        mock_run_job.delay.assert_called_once_with(str(job.id))
+
+    def test_bot_marker_comment_is_ignored_even_from_owner(self):
+        reply_body = (
+            "**`@autopr` made these changes:**\n\n"
+            "**Add modulo operation**\n\n"
+            "Done.\n\n"
+            f"{BOT_COMMENT_MARKER}"
+        )
+        self._deliver(
+            "issue_comment",
+            self._comment_payload(reply_body, author="me"),
         )
         row = PRComment.objects.get()
         self.assertEqual(row.status, PRComment.Status.IGNORED)
         self.assertEqual(row.ignore_reason, "written by the bot")
+        self.assertEqual(Job.objects.filter(kind=Job.Kind.REVISION).count(), 0)
+
+    def test_github_bot_user_is_ignored(self):
+        payload = self._comment_payload("@autopr fix it", author="autopr[bot]")
+        payload["comment"]["user"]["type"] = "Bot"
+        self._deliver("issue_comment", payload)
+        row = PRComment.objects.get()
+        self.assertEqual(row.status, PRComment.Status.IGNORED)
+        self.assertEqual(row.ignore_reason, "written by the bot")
+
+    def test_quoted_bot_marker_from_owner_still_triggers(self):
+        body = f"> Updated PR\n>\n> {BOT_COMMENT_MARKER}\n\n@autopr also add divide"
+        _, _, mock_run_job = self._handle(
+            "issue_comment", self._comment_payload(body, author="me")
+        )
+        row = PRComment.objects.get()
+        self.assertEqual(row.status, PRComment.Status.QUEUED)
+        mock_run_job.delay.assert_called_once()
+
+    def test_quoted_trigger_only_is_ignored(self):
+        self._deliver(
+            "issue_comment",
+            self._comment_payload("> @autopr fix it\n\nLooks good to me"),
+        )
+        row = PRComment.objects.get()
+        self.assertEqual(row.status, PRComment.Status.IGNORED)
+        self.assertEqual(row.ignore_reason, "no trigger word")
+
+    def test_email_containing_autopr_does_not_trigger(self):
+        self._deliver(
+            "issue_comment",
+            self._comment_payload("Contact support@autopr.local for details"),
+        )
+        row = PRComment.objects.get()
+        self.assertEqual(row.status, PRComment.Status.IGNORED)
+        self.assertEqual(row.ignore_reason, "no trigger word")
+
+    def test_disabled_repo_comment_is_ignored(self):
+        self.repo.enabled = False
+        self.repo.save(update_fields=["enabled"])
+        self._deliver(
+            "issue_comment",
+            self._comment_payload("@autopr fix it", author="me"),
+        )
+        row = PRComment.objects.get()
+        self.assertEqual(row.status, PRComment.Status.IGNORED)
+        self.assertEqual(row.ignore_reason, "repository is disabled")
+        self.assertEqual(Job.objects.filter(kind=Job.Kind.REVISION).count(), 0)
 
     def test_author_without_write_access_is_ignored(self):
         self._handle(
@@ -336,6 +403,71 @@ class HandleGithubEventTests(TestCase):
         self.assertEqual(job.task_title, "@autopr fix the typo")
         mock_run_job.delay.assert_called_once_with(str(job.id))
 
+    def test_review_comment_edited_or_deleted_is_ignored(self):
+        for action in ("edited", "deleted"):
+            payload = self._review_payload("@autopr fix the typo")
+            payload["action"] = action
+            self._deliver("pull_request_review_comment", payload)
+        self.assertEqual(PRComment.objects.count(), 0)
+        self.assertEqual(Job.objects.filter(kind=Job.Kind.REVISION).count(), 0)
+
+    def test_review_comment_includes_file_and_diff_hunk_context(self):
+        payload = self._review_payload("@autopr guard divide by zero", author="me")
+        payload["comment"]["path"] = "calc.py"
+        payload["comment"]["line"] = 14
+        payload["comment"]["diff_hunk"] = "@@ -12,2 +12,3 @@\n+def div(a, b):"
+        _, _, mock_run_job = self._handle("pull_request_review_comment", payload)
+        job = Job.objects.get(kind=Job.Kind.REVISION)
+        self.assertEqual(job.task_title, "@autopr guard divide by zero")
+        self.assertIn("Review comment file: calc.py:14", job.task_body)
+        self.assertIn("def div(a, b):", job.task_body)
+        mock_run_job.delay.assert_called_once_with(str(job.id))
+
+    def test_pull_request_review_submitted_triggers_revision(self):
+        payload = {
+            "action": "submitted",
+            "repository": {"full_name": "me/repo"},
+            "pull_request": {"number": 57},
+            "review": {
+                "id": 2002,
+                "body": "@autopr add unit tests too",
+                "user": {"login": "me"},
+            },
+        }
+        _, _, mock_run_job = self._handle("pull_request_review", payload)
+        job = Job.objects.get(kind=Job.Kind.REVISION)
+        self.assertEqual(job.task_title, "@autopr add unit tests too")
+        self.assertEqual(PRComment.objects.get().github_comment_id, 2002)
+        mock_run_job.delay.assert_called_once_with(str(job.id))
+
+    def test_empty_pull_request_review_is_ignored_silently(self):
+        payload = {
+            "action": "submitted",
+            "repository": {"full_name": "me/repo"},
+            "pull_request": {"number": 57},
+            "review": {"id": 2003, "body": "", "user": {"login": "alice"}},
+        }
+        self._deliver("pull_request_review", payload)
+        self.assertEqual(PRComment.objects.count(), 0)
+
+    def test_redelivered_ignored_comment_transitions_to_queued(self):
+        comment = PRComment.objects.create(
+            pull_request=self.pr,
+            github_comment_id=1001,
+            author_login="me",
+            body="@autopr fix it",
+            status=PRComment.Status.IGNORED,
+            ignore_reason="written by the bot",
+        )
+        _, _, mock_run_job = self._handle(
+            "issue_comment", self._comment_payload("@autopr fix it", author="me")
+        )
+        comment.refresh_from_db()
+        self.assertEqual(comment.status, PRComment.Status.QUEUED)
+        self.assertEqual(comment.ignore_reason, "")
+        self.assertIsNotNone(comment.job)
+        mock_run_job.delay.assert_called_once_with(str(comment.job_id))
+
     def test_duplicate_comment_creates_one_job_only(self):
         payload = self._comment_payload("@autopr fix it")
         self._handle("issue_comment", payload)
@@ -419,3 +551,176 @@ class PRDetailCommentsTests(TestCase):
             res.data["comments"][0]["body"], "@autopr handle empty input"
         )
         self.assertEqual(res.data["comments"][0]["status"], "QUEUED")
+
+
+@override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)
+class RetryPRCommentTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="t@example.com", password="secret123"
+        )
+        self.other = User.objects.create_user(
+            email="other@example.com", password="secret123"
+        )
+        self.repo = Repository.objects.create(
+            owner=self.user, github_id=1, full_name="me/repo",
+            name="repo", enabled=True, default_branch="main",
+        )
+        GitHubAccount.objects.create(
+            user=self.user, github_id=9, login="mohammadtalhadev",
+            access_token="never-decrypted",
+        )
+        self.pr = PullRequest.objects.create(
+            repository=self.repo, number=57,
+            url="https://github.com/me/repo/pull/57",
+            head_branch="autopr/42-calc", base_branch="main",
+        )
+        self.comment = PRComment.objects.create(
+            pull_request=self.pr,
+            github_comment_id=1001,
+            author_login="mohammadtalhadev",
+            body="@autopr make it a full calculator",
+            status=PRComment.Status.IGNORED,
+            ignore_reason="written by the bot",
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_owner_can_retry_ignored_comment(self):
+        with (
+            patch("jobs.tasks.run_job") as mock_run_job,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            res = self.client.post(
+                f"/api/pull-requests/{self.pr.id}/retry-comment/",
+                {"comment_id": self.comment.id},
+                format="json",
+            )
+        self.assertEqual(res.status_code, 202)
+        self.comment.refresh_from_db()
+        self.assertEqual(self.comment.status, PRComment.Status.QUEUED)
+        self.assertEqual(self.comment.ignore_reason, "")
+        self.assertIsNotNone(self.comment.job)
+        self.assertEqual(res.data["job_id"], str(self.comment.job_id))
+        mock_run_job.delay.assert_called_once_with(str(self.comment.job_id))
+
+    def test_retry_rejects_already_queued_comment(self):
+        job = Job.objects.create(
+            user=self.user, repository=self.repo, source=Job.Source.PR_COMMENT,
+            kind=Job.Kind.REVISION, task_title="x", task_body="x",
+            base_branch="autopr/42-calc", pull_request=self.pr,
+        )
+        self.comment.status = PRComment.Status.QUEUED
+        self.comment.job = job
+        self.comment.save()
+        res = self.client.post(
+            f"/api/pull-requests/{self.pr.id}/retry-comment/",
+            {"comment_id": self.comment.id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 400)
+
+    def test_retry_rejects_bot_marked_comment(self):
+        self.comment.body = f"@autopr auto\n\n{BOT_COMMENT_MARKER}"
+        self.comment.save(update_fields=["body"])
+        res = self.client.post(
+            f"/api/pull-requests/{self.pr.id}/retry-comment/",
+            {"comment_id": self.comment.id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("written by the bot", res.data["detail"])
+
+    def test_retry_returns_409_when_revision_running(self):
+        Job.objects.create(
+            user=self.user, repository=self.repo, source=Job.Source.PR_COMMENT,
+            kind=Job.Kind.REVISION, task_title="x", task_body="x",
+            base_branch="autopr/42-calc", pull_request=self.pr,
+            status=Job.Status.RUNNING,
+        )
+        res = self.client.post(
+            f"/api/pull-requests/{self.pr.id}/retry-comment/",
+            {"comment_id": self.comment.id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 409)
+
+    def test_other_user_gets_404(self):
+        self.client.force_authenticate(user=self.other)
+        res = self.client.post(
+            f"/api/pull-requests/{self.pr.id}/retry-comment/",
+            {"comment_id": self.comment.id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 404)
+
+
+@override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)
+class RevisionQuotaTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="t@example.com", password="secret123"
+        )
+        self.repo = Repository.objects.create(
+            owner=self.user, github_id=1, full_name="me/repo",
+            name="repo", enabled=True, default_branch="main",
+        )
+        account = GitHubAccount(user=self.user, github_id=9, login="me")
+        account.set_access_token("gho_testtoken")
+        account.save()
+        self.pr = PullRequest.objects.create(
+            repository=self.repo, number=57,
+            url="https://github.com/me/repo/pull/57",
+            head_branch="autopr/42-calc", base_branch="main",
+        )
+
+    def test_webhook_revision_ignored_when_monthly_quota_reached(self):
+        for i in range(10):
+            Job.objects.create(
+                user=self.user, repository=self.repo, source=Job.Source.PROMPT,
+                task_title=f"Job {i}", task_body="b", base_branch="main",
+            )
+        delivery = WebhookDelivery.objects.create(
+            delivery_id="quota-1",
+            event="issue_comment",
+            payload={
+                "action": "created",
+                "repository": {"full_name": "me/repo"},
+                "issue": {"number": 57, "pull_request": {"url": "u"}},
+                "comment": {
+                    "id": 9001,
+                    "body": "@autopr fix edge case",
+                    "user": {"login": "me"},
+                },
+            },
+        )
+        handle_github_event(delivery.id)
+        comment = PRComment.objects.get(github_comment_id=9001)
+        self.assertEqual(comment.status, PRComment.Status.IGNORED)
+        self.assertEqual(comment.ignore_reason, "monthly plan quota reached")
+        self.assertIsNone(comment.job)
+        self.assertEqual(Job.objects.count(), 10)
+
+    def test_retry_comment_returns_429_when_monthly_quota_reached(self):
+        for i in range(10):
+            Job.objects.create(
+                user=self.user, repository=self.repo, source=Job.Source.PROMPT,
+                task_title=f"Job {i}", task_body="b", base_branch="main",
+            )
+        comment = PRComment.objects.create(
+            pull_request=self.pr,
+            github_comment_id=9002,
+            author_login="me",
+            body="@autopr retry this",
+            status=PRComment.Status.IGNORED,
+            ignore_reason="monthly plan quota reached",
+        )
+        client = APIClient()
+        client.force_authenticate(user=self.user)
+        res = client.post(
+            f"/api/pull-requests/{self.pr.id}/retry-comment/",
+            {"comment_id": comment.id},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 429)
+        self.assertIn("monthly plan quota reached", res.data["detail"])

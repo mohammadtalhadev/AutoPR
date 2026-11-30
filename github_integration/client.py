@@ -5,6 +5,7 @@ from django.conf import settings
 
 GITHUB_API = "https://api.github.com"
 TIMEOUT = 10
+BOT_COMMENT_MARKER = "<!-- autopr-bot -->"
 
 
 class GitHubError(Exception):
@@ -150,6 +151,7 @@ def create_repo_webhook(token, full_name, url, secret):
             "events": [
                 "issue_comment",
                 "pull_request",
+                "pull_request_review",
                 "pull_request_review_comment",
             ],
             "config": {

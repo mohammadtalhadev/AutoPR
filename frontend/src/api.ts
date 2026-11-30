@@ -644,6 +644,21 @@ export function refreshPullRequests(
   });
 }
 
+export function retryPullRequestComment(
+  access: string,
+  prId: number,
+  commentId: number,
+): Promise<{ comment: PRComment; job_id: string | null }> {
+  return request<{ comment: PRComment; job_id: string | null }>(
+    `/api/pull-requests/${prId}/retry-comment/`,
+    {
+      method: "POST",
+      token: access,
+      body: { comment_id: commentId },
+    },
+  );
+}
+
 export interface WebhookDelivery {
   id: number;
   delivery_id: string;

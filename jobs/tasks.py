@@ -1,3 +1,4 @@
+import re
 import time
 from datetime import timedelta
 
@@ -6,15 +7,24 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Max
 from django.utils import timezone
+from rest_framework.exceptions import Throttled
 
 from agent.pipeline import JobPipeline
 from github_integration import client as github_client
-from github_integration.client import GitHubError, get_collaborator_permission
+from github_integration.client import (
+    BOT_COMMENT_MARKER,
+    GitHubError,
+    get_collaborator_permission,
+)
 from github_integration.models import GitHubAccount, WebhookDelivery
 from llm.models import LLMProvider
 
 from .events import EventLog
 from .models import Job, JobEvent, PRComment, PullRequest, get_default_max_attempts
+from .quotas import check_monthly_plan_quota
+from .services import check_daily_job_limit
+
+AUTOPR_TRIGGER_RE = re.compile(r"(?<!\w)@autopr\b", re.IGNORECASE)
 
 
 @shared_task(bind=True, max_retries=0)
@@ -95,7 +105,11 @@ def handle_github_event(self, delivery_id):
     payload = delivery.payload or {}
     if delivery.event == "pull_request":
         _handle_pull_request_event(payload)
-    elif delivery.event in ("issue_comment", "pull_request_review_comment"):
+    elif delivery.event in (
+        "issue_comment",
+        "pull_request_review",
+        "pull_request_review_comment",
+    ):
         _handle_pr_comment_event(payload, delivery.event)
     delivery.processed = True
     delivery.save(update_fields=["processed"])
@@ -108,7 +122,7 @@ def _handle_pull_request_event(payload):
     if not repo_name or number is None:
         return
     pr = PullRequest.objects.filter(
-        repository__full_name=repo_name, number=number
+        repository__full_name__iexact=repo_name, number=number
     ).first()
     if pr is None:
         return
@@ -130,8 +144,7 @@ def _handle_pull_request_event(payload):
 
 def _comment_parts(payload, event):
     repo_name = (payload.get("repository") or {}).get("full_name", "")
-    comment = payload.get("comment") or {}
-    if not repo_name or not comment:
+    if not repo_name:
         return None
     if event == "issue_comment":
         if payload.get("action") != "created":
@@ -140,17 +153,115 @@ def _comment_parts(payload, event):
         if "pull_request" not in issue:
             return None
         number = issue.get("number")
-    else:
+        comment = payload.get("comment") or {}
+    elif event == "pull_request_review_comment":
+        if payload.get("action") != "created":
+            return None
         number = (payload.get("pull_request") or {}).get("number")
-    if number is None:
+        comment = payload.get("comment") or {}
+    elif event == "pull_request_review":
+        if payload.get("action") != "submitted":
+            return None
+        number = (payload.get("pull_request") or {}).get("number")
+        review = payload.get("review") or {}
+        if not (review.get("body") or "").strip():
+            return None
+        comment = review
+    else:
+        return None
+    if not comment or number is None:
         return None
     return repo_name, number, comment
+
+
+def _has_bot_marker(body):
+    return any(
+        line.strip() == BOT_COMMENT_MARKER for line in (body or "").splitlines()
+    )
+
+
+def _is_bot_comment(comment, body):
+    user = comment.get("user") or {}
+    login = (user.get("login") or "").lower()
+    if user.get("type") == "Bot" or login.endswith("[bot]"):
+        return True
+    return _has_bot_marker(body)
+
+
+def _has_trigger(body):
+    unquoted = "\n".join(
+        line
+        for line in (body or "").splitlines()
+        if not line.lstrip().startswith(">")
+    )
+    return bool(AUTOPR_TRIGGER_RE.search(unquoted))
+
+
+def _build_revision_task_body(body, comment):
+    path = comment.get("path") or ""
+    line = comment.get("line") or comment.get("original_line")
+    diff_hunk = comment.get("diff_hunk") or ""
+    if not path and not diff_hunk:
+        return body
+    details = []
+    if path:
+        loc = f"{path}:{line}" if line else path
+        details.append(f"Review comment file: {loc}")
+    if diff_hunk:
+        details.append(f"Diff context:\n{diff_hunk}")
+    return f"{body}\n\n" + "\n".join(details)
+
+
+def _quota_ignore_reason(user):
+    try:
+        check_daily_job_limit(user)
+    except Throttled:
+        return "daily job limit reached"
+    try:
+        check_monthly_plan_quota(user)
+    except Throttled:
+        return "monthly plan quota reached"
+    return None
+
+
+def evaluate_pr_comment_reason(pr, author, body, *, is_bot=False):
+    if pr.state != PullRequest.State.OPEN:
+        return "pull request is not open"
+    if is_bot or _has_bot_marker(body) or (author or "").lower().endswith("[bot]"):
+        return "written by the bot"
+    if not _has_trigger(body):
+        return "no trigger word"
+    if not pr.repository.enabled:
+        return "repository is disabled"
+    account = GitHubAccount.objects.filter(user=pr.repository.owner).first()
+    if account is None or not author:
+        return "could not verify permission"
+    if author.lower() != account.login.lower():
+        try:
+            token = account.get_access_token()
+            permission = get_collaborator_permission(
+                token, pr.repository.full_name, author
+            )
+        except (GitHubError, ValueError):
+            return "could not verify permission"
+        if permission not in ("admin", "write"):
+            return "author not allowed"
+    if Job.objects.filter(
+        pull_request=pr,
+        kind=Job.Kind.REVISION,
+        status__in=[Job.Status.QUEUED, Job.Status.RUNNING],
+    ).exists():
+        return "revision job already running"
+    quota_reason = _quota_ignore_reason(pr.repository.owner)
+    if quota_reason is not None:
+        return quota_reason
+    return None
 
 
 def _record_ignored(pr, comment_id, author, body, reason):
     if comment_id is None:
         return None
-    row, _ = PRComment.objects.get_or_create(
+    row, created = PRComment.objects.get_or_create(
         github_comment_id=comment_id,
         defaults={
             "pull_request": pr,
@@ -160,6 +271,13 @@ def _record_ignored(pr, comment_id, author, body, reason):
             "ignore_reason": reason,
         },
     )
+    if (
+        not created
+        and row.status == PRComment.Status.IGNORED
+        and row.ignore_reason != reason
+    ):
+        row.ignore_reason = reason
+        row.save(update_fields=["ignore_reason"])
     return row
 
 
@@ -168,59 +286,52 @@ def _handle_pr_comment_event(payload, event):
     if parts is None:
         return
     repo_name, number, comment = parts
-    pr = PullRequest.objects.filter(
-        repository__full_name=repo_name, number=number
-    ).first()
+    pr = (
+        PullRequest.objects.filter(
+            repository__full_name__iexact=repo_name, number=number
+        )
+        .select_related("repository", "repository__owner")
+        .first()
+    )
     if pr is None:
         return
     comment_id = comment.get("id")
-    author = (comment.get("user") or {}).get("login", "")
+    if (
+        comment_id is not None
+        and PRComment.objects.filter(
+            github_comment_id=comment_id, status=PRComment.Status.QUEUED
+        ).exists()
+    ):
+        return
+    author = (comment.get("user") or {}).get("login") or ""
     body = comment.get("body") or ""
-    if pr.state != PullRequest.State.OPEN:
-        _record_ignored(pr, comment_id, author, body, "pull request is not open")
-        return
-    if "@autopr" not in body.lower():
-        _record_ignored(pr, comment_id, author, body, "no trigger word")
-        return
-    account = GitHubAccount.objects.filter(user=pr.repository.owner).first()
-    if account is not None and author.lower() == account.login.lower():
-        _record_ignored(pr, comment_id, author, body, "written by the bot")
-        return
-    if account is None:
-        _record_ignored(
-            pr, comment_id, author, body, "could not verify permission"
-        )
-        return
-    if author.lower() != account.login.lower():
-        try:
-            permission = get_collaborator_permission(
-                account.get_access_token(), repo_name, author
-            )
-        except GitHubError:
-            _record_ignored(
-                pr, comment_id, author, body, "could not verify permission"
-            )
-            return
-        if permission not in ("admin", "write"):
-            _record_ignored(pr, comment_id, author, body, "author not allowed")
-            return
-    if Job.objects.filter(
-        pull_request=pr,
-        kind=Job.Kind.REVISION,
-        status__in=[Job.Status.QUEUED, Job.Status.RUNNING],
-    ).exists():
-        _record_ignored(
-            pr, comment_id, author, body, "revision job already running"
-        )
+    reason = evaluate_pr_comment_reason(
+        pr, author, body, is_bot=_is_bot_comment(comment, body)
+    )
+    if reason is not None:
+        _record_ignored(pr, comment_id, author, body, reason)
         return
     original = Job.objects.filter(pull_request=pr).order_by("created_at").first()
-    _start_revision_job(pr, comment_id, author, body, original)
+    task_body = _build_revision_task_body(body, comment)
+    _start_revision_job(
+        pr, comment_id, author, body, original, task_body=task_body
+    )
 
 
-def _start_revision_job(pr, comment_id, author, body, original):
+def _start_revision_job(
+    pr, comment_id, author, body, original, *, task_body=None
+):
+    if comment_id is None:
+        return None
     repo = pr.repository
+    quota_reason = _quota_ignore_reason(repo.owner)
+    if quota_reason is not None:
+        _record_ignored(pr, comment_id, author, body, quota_reason)
+        return None
     if original is not None:
-        provider = original.llm_provider
+        provider = original.llm_provider or LLMProvider.objects.filter(
+            user=repo.owner, is_default=True
+        ).first()
         max_attempts = original.max_attempts
         budget = original.budget_usd
         parent = original
@@ -233,8 +344,19 @@ def _start_revision_job(pr, comment_id, author, body, original):
         parent = None
     first_line = body.strip().splitlines()[0] if body.strip() else "@autopr"
     title = first_line[:255]
+    effective_body = body if task_body is None else task_body
     try:
         with transaction.atomic():
+            existing = (
+                PRComment.objects.select_for_update()
+                .filter(github_comment_id=comment_id)
+                .first()
+            )
+            if existing is not None and (
+                existing.status == PRComment.Status.QUEUED
+                or existing.job_id is not None
+            ):
+                return None
             job = Job.objects.create(
                 user=repo.owner,
                 repository=repo,
@@ -242,7 +364,7 @@ def _start_revision_job(pr, comment_id, author, body, original):
                 kind=Job.Kind.REVISION,
                 source=Job.Source.PR_COMMENT,
                 task_title=title,
-                task_body=body,
+                task_body=effective_body,
                 base_branch=pr.head_branch,
                 max_attempts=max_attempts,
                 budget_usd=budget,
@@ -255,17 +377,34 @@ def _start_revision_job(pr, comment_id, author, body, original):
                 level="INFO",
                 message=f"Job queued for {repo.full_name}",
             )
-            PRComment.objects.create(
-                pull_request=pr,
-                github_comment_id=comment_id,
-                author_login=author,
-                body=body,
-                status=PRComment.Status.QUEUED,
-                job=job,
-            )
+            if existing is not None:
+                existing.author_login = author
+                existing.body = body
+                existing.status = PRComment.Status.QUEUED
+                existing.ignore_reason = ""
+                existing.job = job
+                existing.save(
+                    update_fields=[
+                        "author_login",
+                        "body",
+                        "status",
+                        "ignore_reason",
+                        "job",
+                    ]
+                )
+            else:
+                PRComment.objects.create(
+                    pull_request=pr,
+                    github_comment_id=comment_id,
+                    author_login=author,
+                    body=body,
+                    status=PRComment.Status.QUEUED,
+                    job=job,
+                )
             transaction.on_commit(lambda: run_job.delay(str(job.id)))
+            return job
     except IntegrityError:
-        return
+        return None
 
 
 @shared_task(bind=True, max_retries=0)
