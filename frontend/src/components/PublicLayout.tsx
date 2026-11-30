@@ -421,9 +421,6 @@ export default function PublicLayout({
                 Security
               </Link>
             </div>
-            <span className="mono text-[11.5px]">
-              Issue → Sandbox → Tested Pull Request
-            </span>
           </div>
         </div>
 

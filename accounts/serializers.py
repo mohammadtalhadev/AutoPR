@@ -4,10 +4,21 @@ from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
+from .models import ContactMessage
 from .services import register_user
 from .tokens import decode_uid, email_verification_token_generator
 
 User = get_user_model()
+
+
+class ContactMessageSerializer(serializers.ModelSerializer):
+    name = serializers.CharField(max_length=150, trim_whitespace=True)
+    message = serializers.CharField(max_length=5000, trim_whitespace=True)
+
+    class Meta:
+        model = ContactMessage
+        fields = ("id", "name", "email", "topic", "message", "created_at")
+        read_only_fields = ("id", "created_at")
 
 
 class RegisterSerializer(serializers.ModelSerializer):

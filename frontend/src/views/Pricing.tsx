@@ -11,6 +11,8 @@ interface PublicPageProps {
 interface PlanCard {
   id: string;
   name: string;
+  price: string;
+  period: string;
   quota: string;
   subtitle: string;
   badge?: string;
@@ -29,8 +31,10 @@ export default function Pricing({
     {
       id: "free",
       name: "Free",
+      price: "$0",
+      period: "/ month",
       quota: "10 jobs / month",
-      subtitle: "Ideal for trying AutoPR on personal repositories and side projects.",
+      subtitle: "Try AutoPR's managed Docker sandboxes and PR pipeline on personal repos.",
       ctaLabel: isLoggedIn ? "Open console" : "Start free",
       ctaTo: isLoggedIn ? "/overview" : "/signup",
       features: [
@@ -38,14 +42,16 @@ export default function Pricing({
         "Bring your own OpenAI-compatible API key",
         "Docker sandbox & baseline test verification",
         "Live WebSocket stage logs & unified diffs",
-        "Configurable daily USD spend & retry caps",
+        "Personal daily USD spend & retry caps",
       ],
     },
     {
       id: "pro",
       name: "Pro",
+      price: "$19",
+      period: "/ month",
       quota: "100 jobs / month",
-      subtitle: "Built for active solo builders and maintainers shipping fixes daily.",
+      subtitle: "Managed compute & orchestration for solo builders shipping fixes daily.",
       badge: "Most popular",
       dark: true,
       ctaLabel: "Request Pro plan",
@@ -61,8 +67,10 @@ export default function Pricing({
     {
       id: "team",
       name: "Team",
+      price: "$79",
+      period: "/ month",
       quota: "Unlimited jobs",
-      subtitle: "For engineering teams automating triage, bug fixes, and PR maintenance.",
+      subtitle: "High-throughput sandbox capacity for teams automating triage and PR reviews.",
       ctaLabel: "Contact for Team",
       ctaTo: "/contact?plan=team",
       features: [
@@ -119,9 +127,25 @@ export default function Pricing({
                     )}
                   </div>
 
+                  <div className="mt-4 flex items-baseline gap-2">
+                    <span
+                      className={`text-[36px] font-bold tracking-tight tabular-nums leading-none ${
+                        plan.dark ? "text-white" : "text-[var(--ink-obsidian)]"
+                      }`}
+                    >
+                      {plan.price}
+                    </span>
+                    <span
+                      className={`text-[13.5px] font-medium ${
+                        plan.dark ? "text-[#9CA3AF]" : "text-[var(--ink-muted)]"
+                      }`}
+                    >
+                      {plan.period}
+                    </span>
+                  </div>
                   <p
-                    className={`text-[34px] font-bold tracking-tight mt-4 mb-0 tabular-nums ${
-                      plan.dark ? "text-white" : "text-[var(--ink-obsidian)]"
+                    className={`text-[14px] font-semibold mt-2 mb-0 tabular-nums ${
+                      plan.dark ? "text-[#5BE37D]" : "text-[#16A34A] dark:text-[#5BE37D]"
                     }`}
                   >
                     {plan.quota}

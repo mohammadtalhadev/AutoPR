@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.urls import include, path
 
+from accounts.views import ContactView
 from github_integration.urls import deliveries_urlpatterns
 from github_integration.views import GitHubWebhookView
 from jobs.urls import pr_urlpatterns
@@ -9,6 +10,7 @@ from jobs.views import HealthView, LimitsView, UsageView
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/auth/", include("accounts.urls")),
+    path("api/contact/", ContactView.as_view(), name="contact"),
     path("api/github/", include("github_integration.urls")),
     path("api/webhooks/github/", GitHubWebhookView.as_view()),
     path("api/webhooks/deliveries/", include(deliveries_urlpatterns)),

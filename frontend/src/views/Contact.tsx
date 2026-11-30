@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { friendlyError, submitContact } from "../api";
 import PublicLayout from "../components/PublicLayout";
 import { CheckCircleIcon, ShieldIcon } from "../components/Icons";
 
@@ -33,6 +34,7 @@ export default function Contact({
     initialPlan === "team" ? "team" : initialPlan === "pro" ? "pro" : "support",
   );
   const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,14 +43,27 @@ export default function Contact({
     else if (initialPlan === "pro") setTopic("pro");
   }, [initialPlan]);
 
-  function handleSubmit(e: FormEvent) {
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     if (!name.trim() || !email.trim() || !message.trim()) {
       setError("Please fill in your name, email address, and message.");
       return;
     }
-    setSubmitted(true);
+    setSubmitting(true);
+    try {
+      await submitContact({
+        name: name.trim(),
+        email: email.trim(),
+        topic,
+        message: message.trim(),
+      });
+      setSubmitted(true);
+    } catch (err) {
+      setError(friendlyError(err));
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -209,8 +224,12 @@ export default function Contact({
                   />
                 </div>
 
-                <button type="submit" className="btn-obsidian w-full py-3 mt-1">
-                  Send message
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="btn-obsidian w-full py-3 mt-1"
+                >
+                  {submitting ? "Sending…" : "Send message"}
                 </button>
               </form>
             )}

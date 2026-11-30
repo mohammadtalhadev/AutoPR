@@ -696,6 +696,22 @@ export function getSystemHealth(access: string): Promise<SystemHealthResponse> {
   return request<SystemHealthResponse>("/api/health/", { token: access });
 }
 
+export interface ContactPayload {
+  name: string;
+  email: string;
+  topic: "pro" | "team" | "support" | "security";
+  message: string;
+}
+
+export function submitContact(
+  payload: ContactPayload,
+): Promise<{ id: number; detail: string }> {
+  return request<{ id: number; detail: string }>("/api/contact/", {
+    method: "POST",
+    body: payload,
+  });
+}
+
 export interface WorkspaceLimitsResponse {
   daily_cost_limit_usd?: string | number;
   daily_llm_cost_limit_usd?: string | number;

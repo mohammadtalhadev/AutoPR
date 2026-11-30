@@ -20,6 +20,7 @@ from github_integration.views import cleanup_github_for_user
 
 from .serializers import (
     ChangePasswordSerializer,
+    ContactMessageSerializer,
     GitHubAuthExchangeSerializer,
     MeUpdateSerializer,
     PasswordResetConfirmSerializer,
@@ -119,6 +120,32 @@ class RefreshRateThrottle(AnonRateThrottle):
 
 class GitHubAuthExchangeThrottle(AnonRateThrottle):
     scope = "github_auth_exchange"
+
+
+class ContactRateThrottle(AnonRateThrottle):
+    scope = "contact"
+
+
+class ContactView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [ContactRateThrottle]
+
+    def post(self, request):
+        serializer = ContactMessageSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        msg = serializer.save()
+        send_mail(
+            f"[AutoPR Contact - {msg.get_topic_display()}] {msg.name}",
+            f"From: {msg.name} <{msg.email}>\nTopic: {msg.topic}\n\n{msg.message}",
+            settings.DEFAULT_FROM_EMAIL,
+            [settings.DEFAULT_FROM_EMAIL],
+            fail_silently=True,
+        )
+        return Response(
+            {"id": msg.id, "detail": "Message received."},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class GitHubAuthExchangeView(APIView):

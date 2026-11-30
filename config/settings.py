@@ -179,6 +179,7 @@ REST_FRAMEWORK = {
         "verify_email_confirm": "10/hour",
         "github_auth": "20/hour",
         "github_auth_exchange": "20/hour",
+        "contact": "5/hour",
     },
 }
 

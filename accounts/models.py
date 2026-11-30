@@ -47,3 +47,25 @@ class User(AbstractUser):
 
     def __str__(self):
         return self.email
+
+
+class ContactMessage(models.Model):
+    class Topic(models.TextChoices):
+        PRO = "pro", "Pro"
+        TEAM = "team", "Team"
+        SUPPORT = "support", "Support"
+        SECURITY = "security", "Security"
+
+    name = models.CharField(max_length=150)
+    email = models.EmailField()
+    topic = models.CharField(
+        max_length=20, choices=Topic.choices, default=Topic.SUPPORT
+    )
+    message = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.topic}: {self.email}"

@@ -14,6 +14,7 @@ from github_integration.models import GitHubAccount
 from jobs.models import Job
 from repositories.models import Repository
 
+from .models import ContactMessage
 from .tokens import (
     email_verification_token_generator,
     encode_uid,
@@ -409,3 +410,56 @@ class DeleteAccountTests(TestCase):
         self.assertEqual(good.status_code, 204)
         self.assertFalse(User.objects.filter(pk=gh_user.pk).exists())
 
+
+class ContactTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+
+    def tearDown(self):
+        cache.clear()
+
+    def test_contact_creates_message_and_sends_email(self):
+        res = self.client.post(
+            "/api/contact/",
+            {
+                "name": "Alex Rivera",
+                "email": "alex@example.com",
+                "topic": "pro",
+                "message": "Please upgrade my workspace to Pro.",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 201)
+        self.assertEqual(ContactMessage.objects.count(), 1)
+        msg = ContactMessage.objects.get()
+        self.assertEqual(msg.name, "Alex Rivera")
+        self.assertEqual(msg.topic, "pro")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn("Alex Rivera", mail.outbox[0].body)
+
+    def test_contact_rejects_blank_fields(self):
+        res = self.client.post(
+            "/api/contact/",
+            {"name": " ", "email": "not-an-email", "topic": "pro", "message": ""},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(ContactMessage.objects.count(), 0)
+
+    def test_contact_is_throttled(self):
+        payload = {
+            "name": "Alex",
+            "email": "alex@example.com",
+            "topic": "support",
+            "message": "Hello",
+        }
+        for _ in range(5):
+            self.assertEqual(
+                self.client.post("/api/contact/", payload, format="json").status_code,
+                201,
+            )
+        self.assertEqual(
+            self.client.post("/api/contact/", payload, format="json").status_code,
+            429,
+        )
