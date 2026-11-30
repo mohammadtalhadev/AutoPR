@@ -13,12 +13,14 @@ from rest_framework_simplejwt.token_blacklist.models import (
     BlacklistedToken,
     OutstandingToken,
 )
+from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from github_integration.views import cleanup_github_for_user
 
 from .serializers import (
     ChangePasswordSerializer,
+    GitHubAuthExchangeSerializer,
     MeUpdateSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
@@ -113,6 +115,47 @@ class RegisterRateThrottle(AnonRateThrottle):
 
 class RefreshRateThrottle(AnonRateThrottle):
     scope = "refresh"
+
+
+class GitHubAuthExchangeThrottle(AnonRateThrottle):
+    scope = "github_auth_exchange"
+
+
+class GitHubAuthExchangeView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [GitHubAuthExchangeThrottle]
+
+    def post(self, request):
+        serializer = GitHubAuthExchangeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        code = serializer.validated_data["code"]
+        cache_key = f"github_auth_exchange:{code}"
+        user_id = cache.get(cache_key)
+        if not user_id:
+            return Response(
+                {
+                    "detail": (
+                        "The GitHub sign-in link has expired. "
+                        "Please try again."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        cache.delete(cache_key)
+        user = User.objects.filter(pk=user_id, is_active=True).first()
+        if user is None:
+            return Response(
+                {"detail": "Could not sign in with this account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        refresh = RefreshToken.for_user(user)
+        return Response(
+            {
+                "access": str(refresh.access_token),
+                "refresh": str(refresh),
+            }
+        )
 
 
 class RegisterView(CreateAPIView):
@@ -251,12 +294,20 @@ class MeView(RetrieveUpdateAPIView):
         return UserSerializer
 
     def delete(self, request, *args, **kwargs):
-        password = request.data.get("password") or ""
-        if not request.user.check_password(password):
-            return Response(
-                {"detail": "Password is incorrect."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        if request.user.has_usable_password():
+            password = request.data.get("password") or ""
+            if not request.user.check_password(password):
+                return Response(
+                    {"detail": "Password is incorrect."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            confirm_email = (request.data.get("confirm_email") or "").strip()
+            if confirm_email.lower() != request.user.email.lower():
+                return Response(
+                    {"detail": "Enter your account email to confirm deletion."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         cleanup_github_for_user(request.user)
         request.user.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

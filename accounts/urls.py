@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     ChangePasswordView,
+    GitHubAuthExchangeView,
     LockedTokenObtainPairView,
     MeView,
     PasswordResetConfirmView,
@@ -14,6 +15,11 @@ from .views import (
 
 urlpatterns = [
     path("register/", RegisterView.as_view(), name="register"),
+    path(
+        "github/exchange/",
+        GitHubAuthExchangeView.as_view(),
+        name="github_auth_exchange",
+    ),
     path("token/", LockedTokenObtainPairView.as_view(), name="token_obtain_pair"),
     path("token/refresh/", ThrottledTokenRefreshView.as_view(), name="token_refresh"),
     path("me/", MeView.as_view(), name="me"),

@@ -30,6 +30,7 @@ class UserSerializer(serializers.ModelSerializer):
     github_connected = serializers.SerializerMethodField()
     github_login = serializers.SerializerMethodField()
     github_avatar = serializers.SerializerMethodField()
+    has_usable_password = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -39,6 +40,7 @@ class UserSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "email_verified",
+            "has_usable_password",
             "date_joined",
             "github_connected",
             "github_login",
@@ -55,6 +57,9 @@ class UserSerializer(serializers.ModelSerializer):
     def get_github_avatar(self, obj):
         account = getattr(obj, "github_account", None)
         return account.avatar_url if account else None
+
+    def get_has_usable_password(self, obj):
+        return obj.has_usable_password()
 
 
 class MeUpdateSerializer(serializers.ModelSerializer):
@@ -81,20 +86,28 @@ def _user_from_uid_token(uidb64, token, generator):
 
 
 class ChangePasswordSerializer(serializers.Serializer):
-    old_password = serializers.CharField(write_only=True)
+    old_password = serializers.CharField(
+        write_only=True, required=False, allow_blank=True
+    )
     new_password = serializers.CharField(write_only=True)
 
     def validate(self, attrs):
         user = self.context["request"].user
-        if not user.check_password(attrs["old_password"]):
-            raise serializers.ValidationError(
-                {"old_password": "The current password is incorrect."}
-            )
+        if user.has_usable_password():
+            old_password = attrs.get("old_password") or ""
+            if not old_password or not user.check_password(old_password):
+                raise serializers.ValidationError(
+                    {"old_password": "The current password is incorrect."}
+                )
         try:
             validate_password(attrs["new_password"], user)
         except DjangoValidationError as exc:
             raise serializers.ValidationError({"new_password": exc.messages})
         return attrs
+
+
+class GitHubAuthExchangeSerializer(serializers.Serializer):
+    code = serializers.CharField(trim_whitespace=True)
 
 
 class PasswordResetRequestSerializer(serializers.Serializer):

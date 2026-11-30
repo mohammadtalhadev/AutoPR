@@ -90,6 +90,24 @@ class ChangePasswordTests(TestCase):
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password("Oldpass123!"))
 
+    def test_passwordless_github_user_can_set_initial_password(self):
+        gh_user = User.objects.create_user(
+            email="gh@example.com", password=None, email_verified=True
+        )
+        self.assertFalse(gh_user.has_usable_password())
+        client = _authed(gh_user)
+        me = client.get("/api/auth/me/")
+        self.assertFalse(me.data["has_usable_password"])
+        response = client.post(
+            "/api/auth/change-password/",
+            {"new_password": "BrandNewPassword1!"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        gh_user.refresh_from_db()
+        self.assertTrue(gh_user.has_usable_password())
+        self.assertTrue(gh_user.check_password("BrandNewPassword1!"))
+
 
 class PasswordResetRequestTests(TestCase):
     def setUp(self):
@@ -187,7 +205,7 @@ class PasswordResetConfirmTests(TestCase):
             400,
         )
 
-    def test_weak_new_password_is_400(self):
+    def test_weak_new_password_is_400_on_reset(self):
         response = self._post(
             encode_uid(self.user), reset_token_for(self.user), new_password="123"
         )
@@ -374,3 +392,20 @@ class DeleteAccountTests(TestCase):
         response = self._delete("Oldpass123!")
         self.assertEqual(response.status_code, 204)
         self.assertFalse(User.objects.filter(pk=self.user.pk).exists())
+
+    def test_passwordless_user_deletes_with_confirm_email(self):
+        gh_user = User.objects.create_user(
+            email="gh@example.com", password=None, email_verified=True
+        )
+        client = _authed(gh_user)
+        bad = client.delete(
+            "/api/auth/me/", {"confirm_email": "wrong@example.com"}, format="json"
+        )
+        self.assertEqual(bad.status_code, 400)
+        self.assertTrue(User.objects.filter(pk=gh_user.pk).exists())
+        good = client.delete(
+            "/api/auth/me/", {"confirm_email": "GH@example.com"}, format="json"
+        )
+        self.assertEqual(good.status_code, 204)
+        self.assertFalse(User.objects.filter(pk=gh_user.pk).exists())
+

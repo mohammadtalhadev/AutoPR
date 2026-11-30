@@ -2,6 +2,8 @@ from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.db import IntegrityError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -13,6 +15,7 @@ from .client import (
     get_collaborator_permission,
     list_issues,
     list_repos,
+    pick_verified_email,
     post_pr_comment,
     revoke_oauth_token,
 )
@@ -113,6 +116,56 @@ class GitHubOAuthTests(TestCase):
         self.assertIn("github=connected", first["Location"])
         second = self.client.get(reverse("github_callback"), params)
         self.assertIn("github=error", second["Location"])
+
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_callback_when_github_account_belongs_to_another_user(
+        self, mock_exchange, mock_get_user
+    ):
+        other = User.objects.create_user(
+            email="other@example.com", password="testpass123"
+        )
+        account = GitHubAccount(user=other, github_id=12345, login="talhadev")
+        account.set_access_token("gho_testtoken")
+        account.save()
+        mock_exchange.return_value = ("gho_testtoken2", "repo,admin:repo_hook")
+        mock_get_user.return_value = {
+            "id": 12345,
+            "login": "talhadev",
+            "avatar_url": "",
+        }
+        state = self._get_state()
+        response = self.client.get(
+            reverse("github_callback"), {"code": "abc", "state": state}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("reason=already_connected", response["Location"])
+        self.assertEqual(GitHubAccount.objects.count(), 1)
+        self.assertEqual(GitHubAccount.objects.get().user, other)
+
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_callback_race_still_redirects_with_already_connected(
+        self, mock_exchange, mock_get_user
+    ):
+        mock_exchange.return_value = ("gho_testtoken", "repo,admin:repo_hook")
+        mock_get_user.return_value = {
+            "id": 12345,
+            "login": "talhadev",
+            "avatar_url": "",
+        }
+        state = self._get_state()
+        with patch.object(
+            GitHubAccount.objects,
+            "update_or_create",
+            side_effect=IntegrityError("UNIQUE constraint failed"),
+        ):
+            response = self.client.get(
+                reverse("github_callback"), {"code": "abc", "state": state}
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("reason=already_connected", response["Location"])
+        self.assertFalse(GitHubAccount.objects.exists())
 
     @patch("github_integration.views.revoke_oauth_token")
     @patch("github_integration.views.delete_repo_webhook")
@@ -330,3 +383,402 @@ class WebhookDeliveryModelTests(TestCase):
             WebhookDelivery.objects.create(
                 delivery_id="d1", event="ping", payload={"zen": "hi"}
             )
+
+
+@override_settings(
+    TOKEN_ENCRYPTION_KEY=TEST_KEY,
+    GITHUB_CLIENT_ID="test-client-id",
+    GITHUB_CLIENT_SECRET="test-client-secret",
+    GITHUB_REDIRECT_URI="http://127.0.0.1:8000/api/github/callback/",
+    FRONTEND_URL="http://localhost:5173",
+)
+class GitHubSignupLoginTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+
+    def tearDown(self):
+        cache.clear()
+
+    def _start(self, mode="signup"):
+        res = self.client.get(reverse("github_auth"), {"mode": mode})
+        self.assertEqual(res.status_code, 200)
+        url = res.data["authorize_url"]
+        return url.split("state=")[1].split("&")[0], url
+
+    def test_auth_start_allows_anonymous_and_includes_email_scope(self):
+        _, url = self._start("signup")
+        self.assertIn("github.com/login/oauth/authorize", url)
+        self.assertIn("user%3Aemail", url)
+
+    def test_pick_verified_email_prefers_primary_verified(self):
+        emails = [
+            {"email": "unverified@example.com", "primary": True, "verified": False},
+            {"email": "alt@example.com", "primary": False, "verified": True},
+        ]
+        self.assertEqual(pick_verified_email(emails), "alt@example.com")
+        emails.append(
+            {"email": "main@example.com", "primary": True, "verified": True}
+        )
+        self.assertEqual(pick_verified_email(emails), "main@example.com")
+
+    @patch("github_integration.views.get_user_emails")
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_signup_with_github_creates_user_and_exchanges_for_jwt(
+        self, mock_exchange, mock_get_user, mock_emails
+    ):
+        mock_exchange.return_value = (
+            "gho_signup_tok",
+            "repo,admin:repo_hook,read:user,user:email",
+        )
+        mock_get_user.return_value = {
+            "id": 777,
+            "login": "mohammadtalhadev",
+            "name": "Talha Dev",
+            "avatar_url": "https://avatars.example/777.png",
+        }
+        mock_emails.return_value = [
+            {
+                "email": "talha@users.example.com",
+                "primary": True,
+                "verified": True,
+            }
+        ]
+        state, _ = self._start("signup")
+        callback = self.client.get(
+            reverse("github_callback"), {"code": "gh-code", "state": state}
+        )
+        self.assertEqual(callback.status_code, 302)
+        location = callback["Location"]
+        self.assertIn("/signup?github_code=", location)
+        exchange_code = location.split("github_code=")[1]
+
+        tokens = self.client.post(
+            reverse("github_auth_exchange"),
+            {"code": exchange_code},
+            format="json",
+        )
+        self.assertEqual(tokens.status_code, 200)
+        self.assertIn("access", tokens.data)
+        self.assertIn("refresh", tokens.data)
+
+        # Exchange code is strictly one-time use.
+        replay = self.client.post(
+            reverse("github_auth_exchange"),
+            {"code": exchange_code},
+            format="json",
+        )
+        self.assertEqual(replay.status_code, 400)
+
+        me = self.client.get(
+            reverse("me"),
+            HTTP_AUTHORIZATION=f"Bearer {tokens.data['access']}",
+        )
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.data["email"], "talha@users.example.com")
+        self.assertEqual(me.data["first_name"], "Talha")
+        self.assertEqual(me.data["last_name"], "Dev")
+        self.assertTrue(me.data["email_verified"])
+        self.assertTrue(me.data["github_connected"])
+        self.assertFalse(me.data["has_usable_password"])
+        user = User.objects.get(email="talha@users.example.com")
+        self.assertFalse(user.has_usable_password())
+        self.assertEqual(user.github_account.get_access_token(), "gho_signup_tok")
+
+    @patch("github_integration.views.get_user_emails")
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_returning_github_user_logs_in_without_duplicate_user(
+        self, mock_exchange, mock_get_user, mock_emails
+    ):
+        user = User.objects.create_user(
+            email="talha@example.com", password=None, email_verified=True
+        )
+        account = GitHubAccount(user=user, github_id=888, login="oldlogin")
+        account.set_access_token("old-tok")
+        account.save()
+
+        mock_exchange.return_value = ("new-tok", "repo")
+        mock_get_user.return_value = {
+            "id": 888,
+            "login": "newlogin",
+            "avatar_url": "https://avatars.example/888.png",
+        }
+        state, _ = self._start("login")
+        callback = self.client.get(
+            reverse("github_callback"), {"code": "c", "state": state}
+        )
+        self.assertEqual(callback.status_code, 302)
+        self.assertIn("/login?github_code=", callback["Location"])
+        mock_emails.assert_not_called()
+        self.assertEqual(User.objects.count(), 1)
+        account.refresh_from_db()
+        self.assertEqual(account.login, "newlogin")
+        self.assertEqual(account.get_access_token(), "new-tok")
+
+    @patch("github_integration.views.get_user_emails")
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_unverified_github_email_is_rejected(
+        self, mock_exchange, mock_get_user, mock_emails
+    ):
+        mock_exchange.return_value = ("tok", "user:email")
+        mock_get_user.return_value = {"id": 999, "login": "u"}
+        mock_emails.return_value = [
+            {"email": "u@example.com", "primary": True, "verified": False}
+        ]
+        state, _ = self._start("signup")
+        callback = self.client.get(
+            reverse("github_callback"), {"code": "c", "state": state}
+        )
+        self.assertEqual(callback.status_code, 302)
+        self.assertIn(
+            "/signup?github=error&reason=no_verified_email",
+            callback["Location"],
+        )
+        self.assertEqual(User.objects.count(), 0)
+
+    @patch("github_integration.views.get_user_emails")
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_blocks_takeover_of_unverified_local_password_account(
+        self, mock_exchange, mock_get_user, mock_emails
+    ):
+        User.objects.create_user(
+            email="victim@example.com",
+            password="attacker-password-123",
+            email_verified=False,
+        )
+        mock_exchange.return_value = ("tok", "repo,user:email")
+        mock_get_user.return_value = {"id": 555, "login": "victim"}
+        mock_emails.return_value = [
+            {"email": "victim@example.com", "primary": True, "verified": True}
+        ]
+        state, _ = self._start("signup")
+        callback = self.client.get(
+            reverse("github_callback"), {"code": "c", "state": state}
+        )
+        self.assertEqual(callback.status_code, 302)
+        self.assertIn(
+            "/signup?github=error&reason=unverified_local_account",
+            callback["Location"],
+        )
+        self.assertEqual(GitHubAccount.objects.count(), 0)
+
+    @patch("github_integration.views.get_user_emails")
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_links_existing_verified_local_account(
+        self, mock_exchange, mock_get_user, mock_emails
+    ):
+        user = User.objects.create_user(
+            email="verified@example.com",
+            password="user-pass-123",
+            email_verified=True,
+        )
+        mock_exchange.return_value = ("tok", "repo,user:email")
+        mock_get_user.return_value = {"id": 556, "login": "vuser"}
+        mock_emails.return_value = [
+            {"email": "verified@example.com", "primary": True, "verified": True}
+        ]
+        state, _ = self._start("signup")
+        callback = self.client.get(
+            reverse("github_callback"), {"code": "c", "state": state}
+        )
+        self.assertEqual(callback.status_code, 302)
+        self.assertIn("/signup?github_code=", callback["Location"])
+        self.assertEqual(user.github_account.github_id, 556)
+
+    def test_denied_signup_redirects_back_to_signup_with_error(self):
+        state, _ = self._start("signup")
+        callback = self.client.get(
+            reverse("github_callback"),
+            {"error": "access_denied", "state": state},
+        )
+        self.assertEqual(callback.status_code, 302)
+        self.assertIn("/signup?github=error&reason=denied", callback["Location"])
+
+
+@override_settings(
+    TOKEN_ENCRYPTION_KEY=TEST_KEY,
+    GITHUB_CLIENT_ID="test-client-id",
+    GITHUB_CLIENT_SECRET="test-client-secret",
+    GITHUB_REDIRECT_URI="http://127.0.0.1:8000/api/github/callback/",
+    FRONTEND_URL="http://127.0.0.1:8000",
+    CORS_ALLOWED_ORIGINS=["http://localhost:5173", "http://127.0.0.1:5173"],
+    ALLOWED_HOSTS=[
+        "localhost",
+        "127.0.0.1",
+        "subplot-manor-compound.ngrok-free.dev",
+        "testserver",
+    ],
+    SECURE_PROXY_SSL_HEADER=("HTTP_X_FORWARDED_PROTO", "https"),
+)
+class GitHubMultiOriginOAuthTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+
+    def tearDown(self):
+        cache.clear()
+
+    @patch("github_integration.views.get_user_emails")
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_local_origin_signup_uses_local_callback_and_redirect(
+        self, mock_exchange, mock_get_user, mock_emails
+    ):
+        mock_exchange.return_value = ("gho_local", "repo,user:email")
+        mock_get_user.return_value = {"id": 901, "login": "localuser"}
+        mock_emails.return_value = [
+            {"email": "local@example.com", "primary": True, "verified": True}
+        ]
+        res = self.client.get(
+            reverse("github_auth"),
+            {"mode": "signup"},
+            HTTP_HOST="127.0.0.1:8000",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIn(
+            "redirect_uri=http%3A%2F%2F127.0.0.1%3A8000%2Fapi%2Fgithub%2Fcallback%2F",
+            res.data["authorize_url"],
+        )
+        state = res.data["authorize_url"].split("state=")[1].split("&")[0]
+
+        callback = self.client.get(
+            reverse("github_callback"),
+            {"code": "local-code", "state": state},
+            HTTP_HOST="127.0.0.1:8000",
+        )
+        self.assertEqual(callback.status_code, 302)
+        mock_exchange.assert_called_once_with(
+            "local-code",
+            redirect_uri="http://127.0.0.1:8000/api/github/callback/",
+        )
+        self.assertTrue(
+            callback["Location"].startswith("http://127.0.0.1:8000/signup?github_code=")
+        )
+
+    @patch("github_integration.views.get_user_emails")
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_ngrok_origin_signup_uses_https_ngrok_callback_and_redirect(
+        self, mock_exchange, mock_get_user, mock_emails
+    ):
+        mock_exchange.return_value = ("gho_ngrok", "repo,user:email")
+        mock_get_user.return_value = {"id": 902, "login": "ngrokuser"}
+        mock_emails.return_value = [
+            {"email": "ngrok@example.com", "primary": True, "verified": True}
+        ]
+        ngrok_host = "subplot-manor-compound.ngrok-free.dev"
+        res = self.client.get(
+            reverse("github_auth"),
+            {"mode": "signup"},
+            HTTP_HOST=ngrok_host,
+            HTTP_X_FORWARDED_PROTO="https",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertIn(
+            "redirect_uri=https%3A%2F%2Fsubplot-manor-compound.ngrok-free.dev"
+            "%2Fapi%2Fgithub%2Fcallback%2F",
+            res.data["authorize_url"],
+        )
+        state = res.data["authorize_url"].split("state=")[1].split("&")[0]
+
+        callback = self.client.get(
+            reverse("github_callback"),
+            {"code": "ngrok-code", "state": state},
+            HTTP_HOST=ngrok_host,
+            HTTP_X_FORWARDED_PROTO="https",
+        )
+        self.assertEqual(callback.status_code, 302)
+        mock_exchange.assert_called_once_with(
+            "ngrok-code",
+            redirect_uri=f"https://{ngrok_host}/api/github/callback/",
+        )
+        self.assertTrue(
+            callback["Location"].startswith(f"https://{ngrok_host}/signup?github_code=")
+        )
+
+    @patch("github_integration.views.get_user_emails")
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_vite_origin_returns_to_vite_after_backend_callback(
+        self, mock_exchange, mock_get_user, mock_emails
+    ):
+        mock_exchange.return_value = ("gho_vite", "repo,user:email")
+        mock_get_user.return_value = {"id": 903, "login": "viteuser"}
+        mock_emails.return_value = [
+            {"email": "vite@example.com", "primary": True, "verified": True}
+        ]
+        res = self.client.get(
+            reverse("github_auth"),
+            {"mode": "login"},
+            HTTP_HOST="127.0.0.1:8000",
+            HTTP_ORIGIN="http://localhost:5173",
+        )
+        self.assertEqual(res.status_code, 200)
+        state = res.data["authorize_url"].split("state=")[1].split("&")[0]
+
+        callback = self.client.get(
+            reverse("github_callback"),
+            {"code": "vite-code", "state": state},
+            HTTP_HOST="127.0.0.1:8000",
+        )
+        self.assertEqual(callback.status_code, 302)
+        self.assertTrue(
+            callback["Location"].startswith("http://localhost:5173/login?github_code=")
+        )
+
+    def test_untrusted_origin_header_is_ignored(self):
+        res = self.client.get(
+            reverse("github_auth"),
+            {"mode": "signup"},
+            HTTP_HOST="127.0.0.1:8000",
+            HTTP_ORIGIN="https://evil.example",
+        )
+        self.assertEqual(res.status_code, 200)
+        state = res.data["authorize_url"].split("state=")[1].split("&")[0]
+        callback = self.client.get(
+            reverse("github_callback"),
+            {"error": "access_denied", "state": state},
+            HTTP_HOST="127.0.0.1:8000",
+        )
+        self.assertEqual(
+            callback["Location"],
+            "http://127.0.0.1:8000/signup?github=error&reason=denied",
+        )
+
+    @patch("github_integration.views.get_user")
+    @patch("github_integration.views.exchange_code_for_token")
+    def test_connect_flow_preserves_ngrok_origin(
+        self, mock_exchange, mock_get_user
+    ):
+        user = User.objects.create_user(
+            email="conn@example.com", password="testpass123"
+        )
+        self.client.force_authenticate(user=user)
+        mock_exchange.return_value = ("gho_conn", "repo,admin:repo_hook")
+        mock_get_user.return_value = {"id": 904, "login": "connuser"}
+        ngrok_host = "subplot-manor-compound.ngrok-free.dev"
+        res = self.client.get(
+            reverse("github_connect"),
+            HTTP_HOST=ngrok_host,
+            HTTP_X_FORWARDED_PROTO="https",
+        )
+        self.assertEqual(res.status_code, 200)
+        state = res.data["authorize_url"].split("state=")[1].split("&")[0]
+        callback = self.client.get(
+            reverse("github_callback"),
+            {"code": "conn-code", "state": state},
+            HTTP_HOST=ngrok_host,
+            HTTP_X_FORWARDED_PROTO="https",
+        )
+        mock_exchange.assert_called_once_with(
+            "conn-code",
+            redirect_uri=f"https://{ngrok_host}/api/github/callback/",
+        )
+        self.assertEqual(
+            callback["Location"], f"https://{ngrok_host}/?github=connected"
+        )

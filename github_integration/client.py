@@ -36,7 +36,7 @@ def _request(method, url, token=None, **kwargs):
     return response
 
 
-def exchange_code_for_token(code):
+def exchange_code_for_token(code, redirect_uri=None):
     try:
         response = requests.post(
             "https://github.com/login/oauth/access_token",
@@ -44,7 +44,7 @@ def exchange_code_for_token(code):
                 "client_id": settings.GITHUB_CLIENT_ID,
                 "client_secret": settings.GITHUB_CLIENT_SECRET,
                 "code": code,
-                "redirect_uri": settings.GITHUB_REDIRECT_URI,
+                "redirect_uri": redirect_uri or settings.GITHUB_REDIRECT_URI,
             },
             headers={"Accept": "application/json"},
             timeout=TIMEOUT,
@@ -69,6 +69,27 @@ def exchange_code_for_token(code):
 
 def get_user(token):
     return _request("GET", f"{GITHUB_API}/user", token).json()
+
+
+def get_user_emails(token):
+    return _request("GET", f"{GITHUB_API}/user/emails", token).json()
+
+
+def pick_verified_email(emails):
+    if not isinstance(emails, list):
+        return ""
+    for entry in emails:
+        if (
+            isinstance(entry, dict)
+            and entry.get("verified")
+            and entry.get("primary")
+            and entry.get("email")
+        ):
+            return entry["email"].strip()
+    for entry in emails:
+        if isinstance(entry, dict) and entry.get("verified") and entry.get("email"):
+            return entry["email"].strip()
+    return ""
 
 
 def list_repos(token):

@@ -229,6 +229,8 @@ export default function Settings({
     }
   }
 
+  const hasUsablePassword = user.has_usable_password !== false;
+
   async function handleChangePassword(e: FormEvent) {
     e.preventDefault();
     setPasswordError(null);
@@ -240,7 +242,7 @@ export default function Settings({
     try {
       await callApi((t) =>
         changePassword(t, {
-          old_password: oldPassword,
+          ...(hasUsablePassword ? { old_password: oldPassword } : {}),
           new_password: newPassword,
         }),
       );
@@ -256,7 +258,14 @@ export default function Settings({
     setDeletingAccount(true);
     setDeleteError(null);
     try {
-      await callApi((t) => deleteAccount(t, deletePassword));
+      await callApi((t) =>
+        deleteAccount(
+          t,
+          hasUsablePassword
+            ? { password: deletePassword }
+            : { confirm_email: deletePassword },
+        ),
+      );
       setDeleteModalOpen(false);
       onLogout();
     } catch (err) {
@@ -531,7 +540,9 @@ export default function Settings({
                 Account security
               </h2>
               <p className="text-[12.5px] text-[#6B7280] mt-0.5 mb-0">
-                Changing your password revokes all refresh tokens and returns you to login.
+                {hasUsablePassword
+                  ? "Changing your password revokes all refresh tokens and returns you to login."
+                  : "You signed up with GitHub. Set a password if you also want to sign in with email and password."}
               </p>
             </div>
 
@@ -539,24 +550,30 @@ export default function Settings({
               onSubmit={handleChangePassword}
               className="flex flex-col gap-3"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label
-                    htmlFor="sec-old-pw"
-                    className="block text-[12.5px] font-semibold text-[#374151] mb-1.5"
-                  >
-                    Current password
-                  </label>
-                  <input
-                    id="sec-old-pw"
-                    type="password"
-                    required
-                    autoComplete="current-password"
-                    className="input-field min-h-[44px]"
-                    value={oldPassword}
-                    onChange={(e) => setOldPassword(e.target.value)}
-                  />
-                </div>
+              <div
+                className={`grid grid-cols-1 gap-3 ${
+                  hasUsablePassword ? "sm:grid-cols-3" : "sm:grid-cols-2"
+                }`}
+              >
+                {hasUsablePassword && (
+                  <div>
+                    <label
+                      htmlFor="sec-old-pw"
+                      className="block text-[12.5px] font-semibold text-[#374151] mb-1.5"
+                    >
+                      Current password
+                    </label>
+                    <input
+                      id="sec-old-pw"
+                      type="password"
+                      required
+                      autoComplete="current-password"
+                      className="input-field min-h-[44px]"
+                      value={oldPassword}
+                      onChange={(e) => setOldPassword(e.target.value)}
+                    />
+                  </div>
+                )}
                 <div>
                   <label
                     htmlFor="sec-new-pw"
@@ -610,7 +627,11 @@ export default function Settings({
                   disabled={changingPassword}
                   className="btn-obsidian min-h-[44px] px-5"
                 >
-                  {changingPassword ? "Updating password…" : "Change password"}
+                  {changingPassword
+                    ? "Updating password…"
+                    : hasUsablePassword
+                      ? "Change password"
+                      : "Set password"}
                 </button>
               </div>
             </form>
@@ -1083,13 +1104,16 @@ export default function Settings({
               htmlFor="delete-account-pw"
               className="block text-[12.5px] font-semibold text-[#374151] mb-1.5"
             >
-              Confirm with your current password
+              {hasUsablePassword
+                ? "Confirm with your current password"
+                : `Confirm by typing ${user.email}`}
             </label>
             <input
               id="delete-account-pw"
-              type="password"
+              type={hasUsablePassword ? "password" : "email"}
               required
-              autoComplete="current-password"
+              autoComplete={hasUsablePassword ? "current-password" : "email"}
+              placeholder={hasUsablePassword ? undefined : user.email}
               className="input-field min-h-[44px]"
               value={deletePassword}
               onChange={(e) => setDeletePassword(e.target.value)}

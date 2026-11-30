@@ -47,6 +47,8 @@ function reasonText(reason: string | undefined): string {
       return "That connect link expired or the server restarted mid-flow. Start a fresh link below.";
     case "github_failed":
       return "GitHub refused the OAuth exchange. Check Client ID, Secret, and callback URI in backend .env.";
+    case "already_connected":
+      return "This GitHub account is already connected to another AutoPR account. Log in with that account, or disconnect GitHub there first, then try again.";
     default:
       return "GitHub connection failed. Please try again.";
   }

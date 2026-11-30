@@ -7,6 +7,7 @@ export interface User {
   first_name: string;
   last_name: string;
   email_verified?: boolean;
+  has_usable_password?: boolean;
   date_joined: string;
   github_connected: boolean;
   github_login: string | null;
@@ -336,17 +337,21 @@ export function updateMe(
   });
 }
 
-export function deleteAccount(access: string, password: string): Promise<void> {
+export function deleteAccount(
+  access: string,
+  payload: string | { password?: string; confirm_email?: string },
+): Promise<void> {
+  const body = typeof payload === "string" ? { password: payload } : payload;
   return request<void>("/api/auth/me/", {
     method: "DELETE",
-    body: { password },
+    body,
     token: access,
   });
 }
 
 export function changePassword(
   access: string,
-  payload: { old_password: string; new_password: string },
+  payload: { old_password?: string; new_password: string },
 ): Promise<{ detail: string }> {
   return request<{ detail: string }>("/api/auth/change-password/", {
     method: "POST",
@@ -395,6 +400,21 @@ export function refreshAccess(refresh: string): Promise<{ access: string }> {
   return request<{ access: string }>("/api/auth/token/refresh/", {
     method: "POST",
     body: { refresh },
+  });
+}
+
+export function githubAuthStart(
+  mode: "login" | "signup" = "signup",
+): Promise<{ authorize_url: string }> {
+  return request<{ authorize_url: string }>(
+    `/api/github/auth/?mode=${encodeURIComponent(mode)}`,
+  );
+}
+
+export function exchangeGitHubAuthCode(code: string): Promise<TokenPair> {
+  return request<TokenPair>("/api/auth/github/exchange/", {
+    method: "POST",
+    body: { code },
   });
 }
 

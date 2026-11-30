@@ -1,9 +1,42 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Link, useLocation } from "react-router-dom";
-import { friendlyError, login, register, saveTokens, fetchMe } from "../api";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import {
+  exchangeGitHubAuthCode,
+  fetchMe,
+  friendlyError,
+  githubAuthStart,
+  login,
+  register,
+  saveTokens,
+} from "../api";
 import type { User } from "../api";
-import { ArrowLeftIcon, AutoPRMark, MoonIcon, SunIcon } from "../components/Icons";
+import {
+  ArrowLeftIcon,
+  AutoPRMark,
+  GitHubMark,
+  MoonIcon,
+  SunIcon,
+} from "../components/Icons";
+
+function githubErrorMessage(reason: string | null): string {
+  switch (reason) {
+    case "denied":
+      return "GitHub authorization was cancelled.";
+    case "bad_state":
+      return "Your GitHub sign-in session expired. Please try again.";
+    case "no_verified_email":
+      return "Your GitHub account needs a verified email address to create an AutoPR account.";
+    case "unverified_local_account":
+      return "An unverified AutoPR account already uses this email. Sign in with your password and verify your email first.";
+    case "already_connected":
+      return "This email or GitHub account is already linked to another AutoPR account.";
+    case "inactive_account":
+      return "This account is inactive.";
+    default:
+      return "Could not sign in with GitHub. Please try again.";
+  }
+}
 
 interface AuthScreenProps {
   theme: "light" | "dark";
@@ -19,12 +52,22 @@ export default function AuthScreen({
   initialMode = "login",
 }: AuthScreenProps) {
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const handledGithubRef = useRef(false);
+  const mountedRef = useRef(true);
   const routeNotice =
     typeof (location.state as { notice?: unknown } | null)?.notice === "string"
       ? (location.state as { notice: string }).notice
       : null;
 
   const [mode, setMode] = useState<"login" | "signup">(initialMode);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setMode(initialMode);
@@ -35,7 +78,62 @@ export default function AuthScreen({
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [githubLoading, setGithubLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (handledGithubRef.current) return;
+    const githubCode = searchParams.get("github_code");
+    const githubStatus = searchParams.get("github");
+    if (!githubCode && githubStatus !== "error") return;
+
+    handledGithubRef.current = true;
+    const reason = searchParams.get("reason");
+    const next = new URLSearchParams(searchParams);
+    next.delete("github_code");
+    next.delete("github");
+    next.delete("reason");
+    setSearchParams(next, { replace: true });
+
+    if (githubStatus === "error") {
+      setError(githubErrorMessage(reason));
+      return;
+    }
+
+    if (!githubCode) return;
+    setGithubLoading(true);
+    setError(null);
+    exchangeGitHubAuthCode(githubCode)
+      .then(async (tokens) => {
+        saveTokens(tokens);
+        const user = await fetchMe(tokens.access);
+        if (mountedRef.current) {
+          onAuthenticated(user);
+        }
+      })
+      .catch((err) => {
+        if (mountedRef.current) {
+          setError(friendlyError(err));
+        }
+      })
+      .finally(() => {
+        if (mountedRef.current) {
+          setGithubLoading(false);
+        }
+      });
+  }, [searchParams, setSearchParams, onAuthenticated]);
+
+  async function handleGitHubAuth() {
+    setError(null);
+    setGithubLoading(true);
+    try {
+      const { authorize_url } = await githubAuthStart(mode);
+      window.location.href = authorize_url;
+    } catch (err) {
+      setError(friendlyError(err));
+      setGithubLoading(false);
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -140,6 +238,32 @@ export default function AuthScreen({
                 </div>
               )}
 
+              <button
+                type="button"
+                onClick={handleGitHubAuth}
+                disabled={loading || githubLoading}
+                className="btn-pill w-full min-h-[44px] py-2.5 font-semibold"
+              >
+                <GitHubMark size={18} />
+                <span>
+                  {githubLoading
+                    ? mode === "signup"
+                      ? "Connecting GitHub…"
+                      : "Signing in with GitHub…"
+                    : mode === "signup"
+                      ? "Sign up with GitHub"
+                      : "Sign in with GitHub"}
+                </span>
+              </button>
+
+              <div className="flex items-center gap-3 my-0.5" aria-hidden="true">
+                <span className="h-px flex-1 bg-[var(--border-hairline)]" />
+                <span className="text-[11.5px] font-medium text-[var(--ink-muted)]">
+                  or continue with email
+                </span>
+                <span className="h-px flex-1 bg-[var(--border-hairline)]" />
+              </div>
+
               {mode === "signup" && (
                 <div>
                   <label
@@ -222,7 +346,7 @@ export default function AuthScreen({
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || githubLoading}
                 className="btn-obsidian w-full mt-1 py-3"
               >
                 {loading

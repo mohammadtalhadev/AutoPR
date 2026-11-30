@@ -177,6 +177,8 @@ REST_FRAMEWORK = {
         "password_reset_confirm": "10/hour",
         "verify_email": "5/hour",
         "verify_email_confirm": "10/hour",
+        "github_auth": "20/hour",
+        "github_auth_exchange": "20/hour",
     },
 }
 

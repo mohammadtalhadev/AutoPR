@@ -1,18 +1,24 @@
 import hashlib
 import hmac
 import secrets
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 from django.conf import settings
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
 from django.shortcuts import redirect
+from django.urls import reverse
 from rest_framework import mixins, status, viewsets
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.serializers import ModelSerializer
+from rest_framework.throttling import AnonRateThrottle
 from rest_framework.views import APIView
 
+from accounts.services import (
+    GitHubAuthError,
+    authenticate_or_register_github_user,
+)
 from jobs.tasks import handle_github_event
 
 from .client import (
@@ -20,6 +26,8 @@ from .client import (
     delete_repo_webhook,
     exchange_code_for_token,
     get_user,
+    get_user_emails,
+    pick_verified_email,
     revoke_oauth_token,
 )
 from .crypto import encrypt_token
@@ -31,11 +39,65 @@ from .services import (
 
 AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 STATE_TTL = 600
-SCOPES = "repo,admin:repo_hook"
+EXCHANGE_TTL = 60
+SCOPES = "repo,admin:repo_hook,read:user,user:email"
 
 
-def _frontend_url(path):
-    return f"{settings.FRONTEND_URL.rstrip('/')}{path}"
+def _is_testserver(request):
+    return request.get_host().split(":")[0].lower() == "testserver"
+
+
+def _extract_origin(url):
+    parsed = urlparse(url)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return f"{parsed.scheme}://{parsed.netloc}"
+    return ""
+
+
+def _resolve_redirect_uri(request):
+    if _is_testserver(request) and settings.GITHUB_REDIRECT_URI:
+        return settings.GITHUB_REDIRECT_URI
+    return request.build_absolute_uri(reverse("github_callback"))
+
+
+def _resolve_frontend_origin(request):
+    allowed = {
+        _extract_origin(origin)
+        for origin in getattr(settings, "CORS_ALLOWED_ORIGINS", [])
+    }
+    allowed.discard("")
+    if settings.FRONTEND_URL:
+        allowed.add(settings.FRONTEND_URL.rstrip("/"))
+    if not _is_testserver(request):
+        allowed.add(f"{request.scheme}://{request.get_host()}")
+
+    for header in ("HTTP_ORIGIN", "HTTP_REFERER"):
+        candidate = _extract_origin(request.META.get(header, ""))
+        if candidate and candidate in allowed:
+            return candidate
+
+    if not _is_testserver(request):
+        return f"{request.scheme}://{request.get_host()}"
+    return settings.FRONTEND_URL.rstrip("/")
+
+
+def _frontend_url(path, base_url=None):
+    root = (base_url or settings.FRONTEND_URL).rstrip("/")
+    return f"{root}{path}"
+
+
+def _build_authorize_url(state, redirect_uri=None):
+    params = {
+        "client_id": settings.GITHUB_CLIENT_ID,
+        "redirect_uri": redirect_uri or settings.GITHUB_REDIRECT_URI,
+        "scope": SCOPES,
+        "state": state,
+    }
+    return f"{AUTHORIZE_URL}?{urlencode(params)}"
+
+
+class GitHubAuthThrottle(AnonRateThrottle):
+    scope = "github_auth"
 
 
 class WebhookDeliverySerializer(ModelSerializer):
@@ -67,49 +129,206 @@ class WebhookDeliveryViewSet(
         ).order_by("-created_at")
 
 
+class GitHubAuthView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [GitHubAuthThrottle]
+
+    def get(self, request):
+        mode = request.query_params.get("mode", "signup")
+        return_to = "/login" if mode == "login" else "/signup"
+        redirect_uri = _resolve_redirect_uri(request)
+        frontend_url = _resolve_frontend_origin(request)
+        state = secrets.token_urlsafe(32)
+        cache.set(
+            f"github_oauth_state:{state}",
+            {
+                "mode": "auth",
+                "return_to": return_to,
+                "redirect_uri": redirect_uri,
+                "frontend_url": frontend_url,
+            },
+            timeout=STATE_TTL,
+        )
+        return Response(
+            {"authorize_url": _build_authorize_url(state, redirect_uri)}
+        )
+
+
 class GitHubConnectView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        redirect_uri = _resolve_redirect_uri(request)
+        frontend_url = _resolve_frontend_origin(request)
         state = secrets.token_urlsafe(32)
-        cache.set(f"github_oauth_state:{state}", request.user.id, timeout=STATE_TTL)
-        params = {
-            "client_id": settings.GITHUB_CLIENT_ID,
-            "redirect_uri": settings.GITHUB_REDIRECT_URI,
-            "scope": SCOPES,
-            "state": state,
-        }
-        return Response({"authorize_url": f"{AUTHORIZE_URL}?{urlencode(params)}"})
+        cache.set(
+            f"github_oauth_state:{state}",
+            {
+                "mode": "connect",
+                "user_id": request.user.id,
+                "redirect_uri": redirect_uri,
+                "frontend_url": frontend_url,
+            },
+            timeout=STATE_TTL,
+        )
+        return Response(
+            {"authorize_url": _build_authorize_url(state, redirect_uri)}
+        )
 
 
 class GitHubCallbackView(APIView):
     permission_classes = []
 
     def get(self, request):
-        if request.query_params.get("error"):
-            return redirect(_frontend_url("/?github=error&reason=denied"))
-        code = request.query_params.get("code", "")
         state = request.query_params.get("state", "")
-        user_id = cache.get(f"github_oauth_state:{state}") if state else None
-        if not code or not user_id:
-            return redirect(_frontend_url("/?github=error&reason=bad_state"))
+        state_data = cache.get(f"github_oauth_state:{state}") if state else None
+        is_auth_flow = (
+            isinstance(state_data, dict) and state_data.get("mode") == "auth"
+        )
+        return_to = (
+            state_data.get("return_to", "/signup")
+            if is_auth_flow
+            else "/"
+        )
+        frontend_url = (
+            state_data.get("frontend_url")
+            if isinstance(state_data, dict) and state_data.get("frontend_url")
+            else _resolve_frontend_origin(request)
+        )
+        redirect_uri = (
+            state_data.get("redirect_uri")
+            if isinstance(state_data, dict) and state_data.get("redirect_uri")
+            else _resolve_redirect_uri(request)
+        )
+
+        if request.query_params.get("error"):
+            if state and state_data is not None:
+                cache.delete(f"github_oauth_state:{state}")
+            return redirect(
+                _frontend_url(f"{return_to}?github=error&reason=denied", frontend_url)
+            )
+
+        code = request.query_params.get("code", "")
+        if not code or not state_data:
+            return redirect(
+                _frontend_url(
+                    f"{return_to}?github=error&reason=bad_state", frontend_url
+                )
+            )
         cache.delete(f"github_oauth_state:{state}")
+
         try:
-            token, scopes = exchange_code_for_token(code)
+            token, scopes = exchange_code_for_token(
+                code, redirect_uri=redirect_uri
+            )
             profile = get_user(token)
         except GitHubError:
-            return redirect(_frontend_url("/?github=error&reason=github_failed"))
-        GitHubAccount.objects.update_or_create(
-            user_id=user_id,
-            defaults={
-                "github_id": profile["id"],
-                "login": profile["login"],
-                "avatar_url": profile.get("avatar_url", ""),
-                "scopes": scopes or SCOPES,
-                "access_token": encrypt_token(token),
-            },
+            return redirect(
+                _frontend_url(
+                    f"{return_to}?github=error&reason=github_failed",
+                    frontend_url,
+                )
+            )
+
+        if is_auth_flow:
+            return self._handle_auth_callback(
+                profile, token, scopes, return_to, frontend_url
+            )
+        user_id = (
+            state_data.get("user_id")
+            if isinstance(state_data, dict)
+            else state_data
         )
-        return redirect(_frontend_url("/?github=connected"))
+        return self._handle_connect_callback(
+            user_id, profile, token, scopes, frontend_url
+        )
+
+    @staticmethod
+    def _handle_connect_callback(
+        user_id, profile, token, scopes, frontend_url=None
+    ):
+        if not user_id:
+            return redirect(
+                _frontend_url("/?github=error&reason=bad_state", frontend_url)
+            )
+        # Reject if this GitHub identity is already linked to another user.
+        if (
+            GitHubAccount.objects.filter(github_id=profile["id"])
+            .exclude(user_id=user_id)
+            .exists()
+        ):
+            return redirect(
+                _frontend_url(
+                    "/?github=error&reason=already_connected", frontend_url
+                )
+            )
+        try:
+            GitHubAccount.objects.update_or_create(
+                user_id=user_id,
+                defaults={
+                    "github_id": profile["id"],
+                    "login": profile["login"],
+                    "avatar_url": profile.get("avatar_url", ""),
+                    "scopes": scopes or SCOPES,
+                    "access_token": encrypt_token(token),
+                },
+            )
+        except IntegrityError:
+            return redirect(
+                _frontend_url(
+                    "/?github=error&reason=already_connected", frontend_url
+                )
+            )
+        return redirect(_frontend_url("/?github=connected", frontend_url))
+
+    @staticmethod
+    def _handle_auth_callback(
+        profile, token, scopes, return_to, frontend_url=None
+    ):
+        verified_email = ""
+        if not GitHubAccount.objects.filter(github_id=profile["id"]).exists():
+            try:
+                verified_email = pick_verified_email(get_user_emails(token))
+            except GitHubError:
+                return redirect(
+                    _frontend_url(
+                        f"{return_to}?github=error&reason=github_failed",
+                        frontend_url,
+                    )
+                )
+        try:
+            user = authenticate_or_register_github_user(
+                profile=profile,
+                email=verified_email,
+                token=token,
+                scopes=scopes or SCOPES,
+            )
+        except GitHubAuthError as exc:
+            return redirect(
+                _frontend_url(
+                    f"{return_to}?github=error&reason={exc.reason}",
+                    frontend_url,
+                )
+            )
+        except IntegrityError:
+            return redirect(
+                _frontend_url(
+                    f"{return_to}?github=error&reason=already_connected",
+                    frontend_url,
+                )
+            )
+        exchange_code = secrets.token_urlsafe(32)
+        cache.set(
+            f"github_auth_exchange:{exchange_code}",
+            user.id,
+            timeout=EXCHANGE_TTL,
+        )
+        return redirect(
+            _frontend_url(
+                f"{return_to}?github_code={exchange_code}", frontend_url
+            )
+        )
 
 
 def cleanup_github_for_user(user):
