@@ -1,3 +1,14 @@
+FROM node:22-slim AS frontend-builder
+
+WORKDIR /frontend
+
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+
+COPY frontend/ .
+RUN npm run build
+
+
 FROM python:3.12-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -33,6 +44,7 @@ RUN pip install --no-cache-dir --no-index --find-links=/wheels -r requirements.t
     && rm -rf /wheels
 
 COPY . .
+COPY --from=frontend-builder /frontend/dist /app/frontend/dist
 
 RUN DEBUG=True DJANGO_SECRET_KEY=build-only-collectstatic \
     python manage.py collectstatic --noinput \

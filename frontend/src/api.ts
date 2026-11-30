@@ -1,5 +1,11 @@
-export const API_URL =
-  import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
+const defaultApiUrl =
+  typeof window !== "undefined" &&
+  window.location.port !== "5173" &&
+  window.location.port !== "4173"
+    ? window.location.origin
+    : "http://127.0.0.1:8000";
+
+export const API_URL = import.meta.env.VITE_API_URL || defaultApiUrl;
 
 export interface User {
   id: number;

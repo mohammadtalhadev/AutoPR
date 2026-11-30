@@ -82,10 +82,10 @@ docker compose up -d redis
 python manage.py migrate
 ```
 
-Run the backend processes in separate terminals:
+Run the backend processes in separate terminals (the Django server automatically builds and serves the frontend at `http://127.0.0.1:8000/`):
 
 ```powershell
-# Terminal 1: ASGI HTTP + WebSocket server
+# Terminal 1: ASGI HTTP + WebSocket server + Frontend SPA
 python manage.py runserver
 
 # Terminal 2: Celery worker
@@ -95,7 +95,9 @@ celery -A config worker -l info
 celery -A config beat -l info
 ```
 
-### 2. Frontend Setup
+### 2. Frontend HMR Development (Optional)
+
+`python manage.py runserver` serves the built frontend automatically on `http://127.0.0.1:8000/`. If you want Vite hot-module reloading while actively editing `frontend/src/`:
 
 ```powershell
 cd frontend
@@ -103,7 +105,7 @@ npm ci
 npm run dev
 ```
 
-By default the backend runs on `http://127.0.0.1:8000` and the Vite dev server runs on `http://localhost:5173`. Set `VITE_API_URL` in `frontend/.env` if your backend is hosted elsewhere.
+When using the standalone Vite dev server on `http://localhost:5173`, set `FRONTEND_URL=http://localhost:5173` in `.env` and optionally set `VITE_API_URL` in `frontend/.env` if your backend is hosted elsewhere.
 
 ## Docker Compose (Full Stack)
 

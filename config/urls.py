@@ -1,7 +1,8 @@
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import include, path, re_path
 
 from accounts.views import ContactView
+from config.frontend import frontend_asset, frontend_spa
 from github_integration.urls import deliveries_urlpatterns
 from github_integration.views import GitHubWebhookView
 from jobs.urls import pr_urlpatterns
@@ -22,4 +23,10 @@ urlpatterns = [
     path("api/limits/", LimitsView.as_view()),
     path("api/limits/personal/", PersonalLimitsView.as_view()),
     path("api/health/", HealthView.as_view()),
+    path("assets/<path:asset_path>", frontend_asset, name="frontend_asset"),
+    re_path(
+        r"^(?!(?:api|admin|ws|static|assets)(?:/|$))(?P<frontend_path>.*)$",
+        frontend_spa,
+        name="frontend_spa",
+    ),
 ]

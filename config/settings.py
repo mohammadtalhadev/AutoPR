@@ -201,7 +201,11 @@ GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
 GITHUB_REDIRECT_URI = os.environ.get(
     "GITHUB_REDIRECT_URI", "http://127.0.0.1:8000/api/github/callback/"
 )
-FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173")
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://127.0.0.1:8000")
+FRONTEND_DIR = BASE_DIR / "frontend"
+FRONTEND_DIST_DIR = Path(
+    os.environ.get("FRONTEND_DIST_DIR", str(FRONTEND_DIR / "dist"))
+)
 
 GITHUB_WEBHOOK_SECRET = os.environ.get("GITHUB_WEBHOOK_SECRET", "")
 GITHUB_WEBHOOK_URL = os.environ.get(
