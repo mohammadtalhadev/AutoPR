@@ -669,6 +669,9 @@ class JobEndpointTests(TestCase):
             owner=self.user, github_id=1, full_name="me/repo",
             name="repo", enabled=True, default_branch="main",
         )
+        account = GitHubAccount(user=self.user, github_id=9, login="me")
+        account.set_access_token("gho_testtoken")
+        account.save()
         self.provider = LLMProvider.objects.create(
             user=self.user, name="Groq", base_url="https://api.groq.com/openai/v1",
             model="llama-3.3-70b-versatile", is_default=True,
@@ -691,7 +694,36 @@ class JobEndpointTests(TestCase):
         self.assertEqual(res.status_code, 202)
         self.assertEqual(res.data["llm_provider"], self.provider.id)
 
-    def test_job_creation_without_provider_sets_null(self):
+    def test_job_creation_without_provider_is_400_when_fake_disabled(self):
+        LLMProvider.objects.all().delete()
+        res = self.client.post(
+            "/api/jobs/",
+            {
+                "repository": self.repo.id,
+                "task_title": "Fix it",
+                "task_body": "Details.",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("llm_provider", res.data)
+
+    def test_job_creation_without_github_is_400_when_fake_disabled(self):
+        GitHubAccount.objects.all().delete()
+        res = self.client.post(
+            "/api/jobs/",
+            {
+                "repository": self.repo.id,
+                "task_title": "Fix it",
+                "task_body": "Details.",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("repository", res.data)
+
+    @override_settings(ALLOW_FAKE_JOBS=True)
+    def test_job_creation_without_provider_sets_null_in_fake_mode(self):
         LLMProvider.objects.all().delete()
         res = self.client.post(
             "/api/jobs/",
@@ -768,3 +800,20 @@ class RunJobBranchTests(TestCase):
             run_job(job.id)
         mock_pipeline.assert_called_once()
         mock_pipeline.return_value.run.assert_called_once()
+
+    @override_settings(
+        ALLOW_FAKE_JOBS=False,
+        CHANNEL_LAYERS=IN_MEMORY_CHANNEL_LAYERS,
+    )
+    def test_run_job_without_provider_fails_cleanly_when_fake_disabled(self):
+        from jobs.tasks import run_job
+
+        job = Job.objects.create(
+            user=self.user, repository=self.repo, source=Job.Source.PROMPT,
+            task_title="Fix it", task_body="Details.", base_branch="main",
+            llm_provider=None,
+        )
+        run_job(job.id)
+        job.refresh_from_db()
+        self.assertEqual(job.status, Job.Status.FAILED)
+        self.assertIn("No LLM provider configured", job.error_message)

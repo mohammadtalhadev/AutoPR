@@ -80,6 +80,7 @@ class PerJobProviderTests(TestCase):
         cache.clear()
         self.user = _make_user()
         self.repo = _make_repo(self.user)
+        _make_account(self.user)
         self.default_provider = _make_provider(self.user, default=True)
         self.other_provider = _make_provider(self.user, name="Other")
         self.client = APIClient()
@@ -122,6 +123,8 @@ class BaseBranchTests(TestCase):
         cache.clear()
         self.user = _make_user()
         self.repo = _make_repo(self.user)
+        _make_account(self.user)
+        _make_provider(self.user, default=True)
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 

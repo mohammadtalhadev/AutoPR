@@ -1,6 +1,14 @@
 from django.contrib import admin
 
-from .models import Job, JobAttempt, JobEvent, PRComment, PullRequest, WorkspaceSettings
+from .models import (
+    Job,
+    JobAttempt,
+    JobEvent,
+    PRComment,
+    PullRequest,
+    UserSafetySettings,
+    WorkspaceSettings,
+)
 
 
 @admin.register(WorkspaceSettings)
@@ -12,6 +20,18 @@ class WorkspaceSettingsAdmin(admin.ModelAdmin):
         "max_jobs_per_day",
         "updated_at",
     ]
+
+
+@admin.register(UserSafetySettings)
+class UserSafetySettingsAdmin(admin.ModelAdmin):
+    list_display = [
+        "user",
+        "daily_cost_limit_usd",
+        "default_max_attempts",
+        "updated_at",
+    ]
+    list_select_related = ["user"]
+    search_fields = ["user__email"]
 
 
 @admin.register(Job)

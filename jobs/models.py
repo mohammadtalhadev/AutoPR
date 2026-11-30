@@ -332,11 +332,39 @@ class WorkspaceSettings(models.Model):
         return settings.MAX_JOBS_PER_DAY
 
 
-def get_daily_cost_limit():
+class UserSafetySettings(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="safety_settings",
+    )
+    daily_cost_limit_usd = models.DecimalField(
+        max_digits=8, decimal_places=2, null=True, blank=True
+    )
+    default_max_attempts = models.PositiveSmallIntegerField(
+        null=True, blank=True
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    @classmethod
+    def load_for_user(cls, user):
+        obj, _ = cls.objects.get_or_create(user=user)
+        return obj
+
+
+def get_daily_cost_limit(user=None):
+    if user is not None:
+        personal = UserSafetySettings.objects.filter(user=user).first()
+        if personal is not None and personal.daily_cost_limit_usd is not None:
+            return personal.daily_cost_limit_usd
     return WorkspaceSettings.load().effective_daily_cost_limit()
 
 
-def get_default_max_attempts():
+def get_default_max_attempts(user=None):
+    if user is not None:
+        personal = UserSafetySettings.objects.filter(user=user).first()
+        if personal is not None and personal.default_max_attempts is not None:
+            return personal.default_max_attempts
     return WorkspaceSettings.load().effective_default_max_attempts()
 
 

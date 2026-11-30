@@ -12,6 +12,7 @@ User = get_user_model()
 @override_settings(
     CELERY_TASK_ALWAYS_EAGER=True,
     FAKE_JOB_SLEEP_SECONDS=0,
+    ALLOW_FAKE_JOBS=True,
     CHANNEL_LAYERS=IN_MEMORY_CHANNEL_LAYERS,
 )
 class CancelRetryTests(TestCase):

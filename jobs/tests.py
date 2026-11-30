@@ -19,6 +19,7 @@ IN_MEMORY_CHANNEL_LAYERS = {
 @override_settings(
     CELERY_TASK_ALWAYS_EAGER=True,
     FAKE_JOB_SLEEP_SECONDS=0,
+    ALLOW_FAKE_JOBS=True,
     CHANNEL_LAYERS=IN_MEMORY_CHANNEL_LAYERS,
 )
 class JobCreateTests(TestCase):
@@ -175,6 +176,7 @@ class JobCreateTests(TestCase):
 @override_settings(
     CELERY_TASK_ALWAYS_EAGER=True,
     FAKE_JOB_SLEEP_SECONDS=0,
+    ALLOW_FAKE_JOBS=True,
     CHANNEL_LAYERS=IN_MEMORY_CHANNEL_LAYERS,
 )
 class FakeTaskTests(TestCase):

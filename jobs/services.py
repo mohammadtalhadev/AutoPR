@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import Throttled, ValidationError
@@ -49,6 +50,11 @@ def create_job_from_serializer(
     provider = resolve_job_provider(
         user, serializer.validated_data.pop("llm_provider", None)
     )
+    allow_fake = getattr(settings, "ALLOW_FAKE_JOBS", False)
+    if not allow_fake and provider is None:
+        raise ValidationError(
+            {"llm_provider": "Configure an LLM provider before creating a job."}
+        )
     base_branch = (
         serializer.validated_data.get("base_branch") or repo.default_branch
     )
@@ -80,6 +86,8 @@ def create_job_from_serializer(
             task_body=issue["body"] or "",
         )
     else:
+        if not allow_fake and not GitHubAccount.objects.filter(user=user).exists():
+            raise ValidationError({"repository": "Connect GitHub first."})
         save_kwargs["source"] = Job.Source.PROMPT
 
     with transaction.atomic():
@@ -96,6 +104,14 @@ def create_job_from_serializer(
 
 
 def create_retry_job(original, user, *, delay_fn=None):
+    provider = resolve_job_provider(user, original.llm_provider)
+    allow_fake = getattr(settings, "ALLOW_FAKE_JOBS", False)
+    if not allow_fake and provider is None:
+        raise ValidationError(
+            {"llm_provider": "Configure an LLM provider before retrying a job."}
+        )
+    if not allow_fake and not GitHubAccount.objects.filter(user=user).exists():
+        raise ValidationError({"repository": "Connect GitHub first."})
     with transaction.atomic():
         job = Job.objects.create(
             user=user,
@@ -107,7 +123,7 @@ def create_retry_job(original, user, *, delay_fn=None):
             base_branch=original.base_branch,
             max_attempts=original.max_attempts,
             budget_usd=original.budget_usd,
-            llm_provider=original.llm_provider,
+            llm_provider=provider,
             parent=original,
         )
         JobEvent.objects.create(

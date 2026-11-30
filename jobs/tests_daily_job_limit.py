@@ -1,14 +1,16 @@
 from datetime import timedelta
 
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from jobs.models import Job
-from jobs.tests_harden import _make_job, _make_repo, _make_user
+from jobs.tests_audit_features import _make_account, _make_provider
+from jobs.tests_harden import FERNET_KEY, _make_job, _make_repo, _make_user
 
 
+@override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)
 class DailyJobLimitTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -16,6 +18,8 @@ class DailyJobLimitTests(TestCase):
         self.user.is_staff = True
         self.user.save()
         self.repo = _make_repo(self.user)
+        _make_account(self.user)
+        _make_provider(self.user, default=True)
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 

@@ -8,6 +8,7 @@ export interface User {
   last_name: string;
   email_verified?: boolean;
   has_usable_password?: boolean;
+  is_staff?: boolean;
   date_joined: string;
   github_connected: boolean;
   github_login: string | null;
@@ -730,11 +731,15 @@ export function submitContact(
 export interface WorkspaceLimitsResponse {
   daily_cost_limit_usd?: string | number;
   daily_llm_cost_limit_usd?: string | number;
+  workspace_daily_cost_limit_usd?: string | number;
   max_attempts_per_job?: number;
   default_max_attempts?: number;
+  workspace_default_max_attempts?: number;
   max_jobs_per_day?: number;
   job_create_throttle?: string;
   stuck_job_minutes?: number;
+  job_max_tokens?: number;
+  daily_token_limit?: number;
   plan?: string;
   monthly_job_quota?: number | null;
   jobs_used_this_month?: number;
@@ -747,6 +752,11 @@ export interface WorkspaceLimitsPatch {
   max_jobs_per_day?: string | number | null;
 }
 
+export interface PersonalLimitsPatch {
+  daily_cost_limit_usd?: string | number | null;
+  default_max_attempts?: string | number | null;
+}
+
 export function getLimits(access: string): Promise<WorkspaceLimitsResponse> {
   return request<WorkspaceLimitsResponse>("/api/limits/", { token: access });
 }
@@ -756,6 +766,17 @@ export function updateLimits(
   payload: WorkspaceLimitsPatch,
 ): Promise<WorkspaceLimitsResponse> {
   return request<WorkspaceLimitsResponse>("/api/limits/", {
+    method: "PATCH",
+    body: payload,
+    token: access,
+  });
+}
+
+export function updatePersonalLimits(
+  access: string,
+  payload: PersonalLimitsPatch,
+): Promise<WorkspaceLimitsResponse> {
+  return request<WorkspaceLimitsResponse>("/api/limits/personal/", {
     method: "PATCH",
     body: payload,
     token: access,

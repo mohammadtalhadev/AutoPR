@@ -125,6 +125,10 @@ class LLMDailyLimitExceeded(LLMError):
     pass
 
 
+class LLMTokenLimitExceeded(LLMError):
+    pass
+
+
 class LLMClient:
     def __init__(self, provider):
         parsed = urlparse(provider.base_url)
@@ -145,16 +149,37 @@ class LLMClient:
     def chat(self, job, purpose, messages, attempt=None):
         if purpose not in LLMCall.Purpose.values:
             raise ValueError(f"Unknown LLM purpose: {purpose}")
-        job.refresh_from_db(fields=["total_cost_usd", "budget_usd"])
+        job.refresh_from_db(
+            fields=["total_cost_usd", "budget_usd", "input_tokens", "output_tokens"]
+        )
         if job.total_cost_usd >= job.budget_usd:
             raise LLMBudgetExceeded("Budget reached")
-        spent_today = LLMCall.objects.filter(
+        job_max_tokens = getattr(settings, "JOB_MAX_TOKENS", 500000)
+        if (
+            job_max_tokens
+            and (job.input_tokens + job.output_tokens) >= job_max_tokens
+        ):
+            raise LLMTokenLimitExceeded(
+                f"Job token limit reached ({job_max_tokens} tokens)"
+            )
+        today_agg = LLMCall.objects.filter(
             job__user=job.user, created_at__date=timezone.now().date()
-        ).aggregate(total=Coalesce(Sum("cost_usd"), Decimal("0")))["total"]
-        limit = get_daily_cost_limit()
+        ).aggregate(
+            total_cost=Coalesce(Sum("cost_usd"), Decimal("0")),
+            total_in=Coalesce(Sum("input_tokens"), 0),
+            total_out=Coalesce(Sum("output_tokens"), 0),
+        )
+        spent_today = today_agg["total_cost"]
+        limit = get_daily_cost_limit(job.user)
         if spent_today >= limit:
             raise LLMDailyLimitExceeded(
                 f"Daily LLM cost limit reached (${limit})"
+            )
+        daily_token_limit = getattr(settings, "DAILY_TOKEN_LIMIT", 2000000)
+        tokens_today = today_agg["total_in"] + today_agg["total_out"]
+        if daily_token_limit and tokens_today >= daily_token_limit:
+            raise LLMTokenLimitExceeded(
+                f"Daily LLM token limit reached ({daily_token_limit} tokens)"
             )
         revalidate_base_url(self.provider.base_url)
         started = time.monotonic()

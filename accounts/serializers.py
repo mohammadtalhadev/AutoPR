@@ -52,11 +52,13 @@ class UserSerializer(serializers.ModelSerializer):
             "last_name",
             "email_verified",
             "has_usable_password",
+            "is_staff",
             "date_joined",
             "github_connected",
             "github_login",
             "github_avatar",
         )
+        read_only_fields = ("id", "email", "email_verified", "is_staff", "date_joined")
 
     def get_github_connected(self, obj):
         return hasattr(obj, "github_account")

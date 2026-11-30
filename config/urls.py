@@ -5,7 +5,7 @@ from accounts.views import ContactView
 from github_integration.urls import deliveries_urlpatterns
 from github_integration.views import GitHubWebhookView
 from jobs.urls import pr_urlpatterns
-from jobs.views import HealthView, LimitsView, UsageView
+from jobs.views import HealthView, LimitsView, PersonalLimitsView, UsageView
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -20,5 +20,6 @@ urlpatterns = [
     path("api/pull-requests/", include(pr_urlpatterns)),
     path("api/usage/", UsageView.as_view()),
     path("api/limits/", LimitsView.as_view()),
+    path("api/limits/personal/", PersonalLimitsView.as_view()),
     path("api/health/", HealthView.as_view()),
 ]

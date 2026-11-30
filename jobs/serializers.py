@@ -177,14 +177,16 @@ class JobCreateSerializer(serializers.Serializer):
                     }
                 )
             data["base_branch"] = branch
-        data.setdefault("max_attempts", get_default_max_attempts())
+        request = self.context.get("request")
+        user = request.user if request and request.user.is_authenticated else None
+        data.setdefault("max_attempts", get_default_max_attempts(user))
         return data
 
     def create(self, validated_data):
         return Job.objects.create(**validated_data)
 
 
-class LimitsPatchSerializer(serializers.Serializer):
+class PersonalLimitsPatchSerializer(serializers.Serializer):
     daily_cost_limit_usd = serializers.DecimalField(
         max_digits=8,
         decimal_places=2,
@@ -196,6 +198,9 @@ class LimitsPatchSerializer(serializers.Serializer):
     default_max_attempts = serializers.IntegerField(
         min_value=1, max_value=10, required=False, allow_null=True
     )
+
+
+class LimitsPatchSerializer(PersonalLimitsPatchSerializer):
     max_jobs_per_day = serializers.IntegerField(
         min_value=1, max_value=1000, required=False, allow_null=True
     )

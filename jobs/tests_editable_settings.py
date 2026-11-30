@@ -4,7 +4,8 @@ from unittest.mock import patch
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from jobs.models import Job, LLMCall, WorkspaceSettings
+from jobs.models import Job, LLMCall, UserSafetySettings, WorkspaceSettings
+from jobs.tests_audit_features import _make_account, _make_provider
 from jobs.tests_harden import FERNET_KEY, _make_job, _make_repo, _make_user
 from llm.client import LLMDailyLimitExceeded, LLMClient
 from llm.models import LLMProvider
@@ -48,12 +49,15 @@ class MePatchTests(TestCase):
         self.assertEqual(response.status_code, 401)
 
 
+@override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)
 class LimitsPatchTests(TestCase):
     def setUp(self):
         self.user = _make_user()
         self.user.is_staff = True
         self.user.save()
         self.repo = _make_repo(self.user)
+        _make_account(self.user)
+        _make_provider(self.user, default=True)
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
@@ -184,3 +188,102 @@ class EditedCapEnforcementTests(TestCase):
             cost_usd=Decimal("6.00"),
         )
         self.assertEqual(self._chat(), "done")
+
+
+@override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)
+class PersonalLimitsTests(TestCase):
+    def setUp(self):
+        self.plain = _make_user("plain@example.com")
+        self.other = _make_user("other@example.com")
+        self.repo = _make_repo(self.plain)
+        _make_account(self.plain)
+        self.provider = LLMProvider.objects.create(
+            user=self.plain,
+            name="Groq",
+            base_url="https://api.groq.com/openai/v1",
+            model="llama-3.3-70b-versatile",
+            input_price_per_million=Decimal("0.15"),
+            output_price_per_million=Decimal("0.60"),
+            is_default=True,
+        )
+        self.provider.set_api_key("sk-test-1234")
+        self.provider.save()
+        self.client = APIClient()
+        self.client.force_authenticate(self.plain)
+
+    def test_non_staff_can_update_and_reset_personal_limits(self):
+        res = self.client.patch(
+            "/api/limits/personal/",
+            {"daily_cost_limit_usd": "12.50", "default_max_attempts": 6},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(float(res.data["daily_cost_limit_usd"]), 12.5)
+        self.assertEqual(res.data["default_max_attempts"], 6)
+        self.assertEqual(float(res.data["workspace_daily_cost_limit_usd"]), 5.0)
+        row = UserSafetySettings.objects.get(user=self.plain)
+        self.assertEqual(row.daily_cost_limit_usd, Decimal("12.50"))
+        self.assertEqual(row.default_max_attempts, 6)
+
+        created = self.client.post(
+            "/api/jobs/",
+            {
+                "repository": self.repo.id,
+                "task_title": "Use personal attempts",
+                "task_body": "Details.",
+            },
+            format="json",
+        )
+        self.assertEqual(created.status_code, 202)
+        self.assertEqual(created.data["max_attempts"], 6)
+
+        reset = self.client.patch(
+            "/api/limits/personal/",
+            {"daily_cost_limit_usd": None, "default_max_attempts": None},
+            format="json",
+        )
+        self.assertEqual(reset.status_code, 200)
+        self.assertEqual(float(reset.data["daily_cost_limit_usd"]), 5.0)
+        self.assertEqual(reset.data["default_max_attempts"], 3)
+
+    def test_personal_patch_ignores_max_jobs_per_day(self):
+        res = self.client.patch(
+            "/api/limits/personal/", {"max_jobs_per_day": 999}, format="json"
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.data["max_jobs_per_day"], 20)
+
+    def test_personal_daily_cost_cap_enforced_by_llm_client(self):
+        self.client.patch(
+            "/api/limits/personal/", {"daily_cost_limit_usd": "0.02"}, format="json"
+        )
+        job = _make_job(
+            self.plain,
+            self.repo,
+            llm_provider=self.provider,
+            budget_usd=Decimal("0.50"),
+        )
+        LLMCall.objects.create(
+            job=job,
+            purpose=LLMCall.Purpose.WRITE_CODE,
+            model="m",
+            input_tokens=0,
+            output_tokens=0,
+            cost_usd=Decimal("0.02"),
+        )
+        with self.assertRaises(LLMDailyLimitExceeded):
+            LLMClient(self.provider).chat(
+                job, LLMCall.Purpose.WRITE_CODE, [{"role": "user", "content": "hi"}]
+            )
+
+    def test_personal_limits_are_isolated_per_user(self):
+        self.client.patch(
+            "/api/limits/personal/",
+            {"daily_cost_limit_usd": "15.00", "default_max_attempts": 7},
+            format="json",
+        )
+        other_client = APIClient()
+        other_client.force_authenticate(self.other)
+        data = other_client.get("/api/limits/").data
+        self.assertEqual(float(data["daily_cost_limit_usd"]), 5.0)
+        self.assertEqual(data["default_max_attempts"], 3)

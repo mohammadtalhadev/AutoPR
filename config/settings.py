@@ -291,3 +291,6 @@ JOB_TIME_LIMIT_SECONDS = int(os.environ.get("JOB_TIME_LIMIT_SECONDS", "1200"))
 STUCK_JOB_MINUTES = int(os.environ.get("STUCK_JOB_MINUTES", "25"))
 DAILY_COST_LIMIT_USD = Decimal(os.environ.get("DAILY_COST_LIMIT_USD", "5.00"))
 MAX_JOBS_PER_DAY = int(os.environ.get("MAX_JOBS_PER_DAY", "20"))
+JOB_MAX_TOKENS = int(os.environ.get("JOB_MAX_TOKENS", "500000"))
+DAILY_TOKEN_LIMIT = int(os.environ.get("DAILY_TOKEN_LIMIT", "2000000"))
+ALLOW_FAKE_JOBS = os.environ.get("ALLOW_FAKE_JOBS", "False") == "True"

@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.exceptions import Throttled
 from rest_framework.test import APIClient
@@ -12,7 +12,8 @@ from jobs.quotas import (
     get_monthly_job_quota,
     jobs_used_this_month,
 )
-from jobs.tests_harden import _make_job, _make_repo, _make_user
+from jobs.tests_audit_features import _make_account, _make_provider
+from jobs.tests_harden import FERNET_KEY, _make_job, _make_repo, _make_user
 
 
 class PlanQuotaTests(TestCase):
@@ -100,11 +101,14 @@ class LimitsPayloadPlanTests(TestCase):
         self.assertIsNone(data["jobs_remaining_this_month"])
 
 
+@override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)
 class PlanEnforcementWiringTests(TestCase):
     def setUp(self):
         cache.clear()
         self.user = _make_user()
         self.repo = _make_repo(self.user)
+        _make_account(self.user)
+        _make_provider(self.user, default=True)
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 

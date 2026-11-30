@@ -14,8 +14,14 @@ from rest_framework.test import APIClient
 from github_integration.checks import check_token_encryption_key
 from github_integration.crypto import decrypt_token, encrypt_token
 from jobs.models import LLMCall
+from jobs.tests_audit_features import _make_account, _make_provider
 from jobs.tests_harden import FERNET_KEY, _make_job, _make_repo, _make_user
-from llm.client import LLMDailyLimitExceeded, LLMClient, LLMError
+from llm.client import (
+    LLMDailyLimitExceeded,
+    LLMClient,
+    LLMError,
+    LLMTokenLimitExceeded,
+)
 from llm.models import LLMProvider, validate_base_url
 
 User = get_user_model()
@@ -104,11 +110,14 @@ class DailyLimitTests(TestCase):
         self.assertEqual(result, "done")
 
 
+@override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)
 class ThrottleTests(TestCase):
     def setUp(self):
         cache.clear()
         self.user = _make_user()
         self.repo = _make_repo(self.user)
+        _make_account(self.user)
+        _make_provider(self.user, default=True)
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
 
@@ -265,3 +274,55 @@ class CryptoTests(TestCase):
     def test_check_passes_with_valid_key(self):
         with override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY):
             self.assertEqual(check_token_encryption_key(None), [])
+
+
+@override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)
+class TokenLimitTests(TestCase):
+    def setUp(self):
+        self.user = _make_user()
+        self.repo = _make_repo(self.user)
+        self.provider = LLMProvider.objects.create(
+            user=self.user,
+            name="Ollama",
+            base_url="https://api.groq.com/openai/v1",
+            model="qwen2.5-coder:32b",
+            input_price_per_million=None,
+            output_price_per_million=None,
+        )
+        self.provider.set_api_key("sk-test-1234")
+        self.provider.save()
+        self.job = _make_job(
+            self.user,
+            self.repo,
+            llm_provider=self.provider,
+            budget_usd=Decimal("0.50"),
+        )
+
+    @override_settings(JOB_MAX_TOKENS=100)
+    def test_job_token_limit_blocks_unpriced_provider(self):
+        self.job.input_tokens = 60
+        self.job.output_tokens = 40
+        self.job.save(update_fields=["input_tokens", "output_tokens"])
+        with self.assertRaises(LLMTokenLimitExceeded):
+            LLMClient(self.provider).chat(
+                self.job,
+                LLMCall.Purpose.WRITE_CODE,
+                [{"role": "user", "content": "hi"}],
+            )
+
+    @override_settings(DAILY_TOKEN_LIMIT=100, JOB_MAX_TOKENS=1000)
+    def test_daily_token_limit_blocks_unpriced_provider(self):
+        LLMCall.objects.create(
+            job=self.job,
+            purpose=LLMCall.Purpose.WRITE_CODE,
+            model="m",
+            input_tokens=70,
+            output_tokens=30,
+            cost_usd=Decimal("0"),
+        )
+        with self.assertRaises(LLMTokenLimitExceeded):
+            LLMClient(self.provider).chat(
+                self.job,
+                LLMCall.Purpose.WRITE_CODE,
+                [{"role": "user", "content": "hi"}],
+            )

@@ -42,7 +42,7 @@ def run_job(self, job_id):
     if not claimed:
         return
     job = Job.objects.get(id=job_id)
-    if job.llm_provider_id is None:
+    if job.llm_provider_id is None and getattr(settings, "ALLOW_FAKE_JOBS", False):
         _run_fake(job)
     else:
         JobPipeline(job).run()
@@ -339,7 +339,7 @@ def _start_revision_job(
         provider = LLMProvider.objects.filter(
             user=repo.owner, is_default=True
         ).first()
-        max_attempts = get_default_max_attempts()
+        max_attempts = get_default_max_attempts(repo.owner)
         budget = Job._meta.get_field("budget_usd").default
         parent = None
     first_line = body.strip().splitlines()[0] if body.strip() else "@autopr"

@@ -21,7 +21,10 @@ from .models import (
     LLMCall,
     PRComment,
     PullRequest,
+    UserSafetySettings,
     WorkspaceSettings,
+    get_daily_cost_limit,
+    get_default_max_attempts,
 )
 from .quotas import check_monthly_plan_quota
 from .serializers import (
@@ -31,6 +34,7 @@ from .serializers import (
     JobSerializer,
     LimitsPatchSerializer,
     LLMCallSerializer,
+    PersonalLimitsPatchSerializer,
     PRCommentSerializer,
     PullRequestDetailSerializer,
     PullRequestSerializer,
@@ -417,6 +421,36 @@ class JobViewSet(
         )
 
 
+def _build_limits_payload(user):
+    from .quotas import get_monthly_job_quota, jobs_used_this_month
+
+    settings_row = WorkspaceSettings.load()
+    throttle_rates = getattr(settings, "REST_FRAMEWORK", {}).get(
+        "DEFAULT_THROTTLE_RATES", {}
+    )
+    quota = get_monthly_job_quota(user)
+    used = jobs_used_this_month(user)
+    return {
+        "daily_cost_limit_usd": get_daily_cost_limit(user),
+        "default_max_attempts": get_default_max_attempts(user),
+        "workspace_daily_cost_limit_usd": settings_row.effective_daily_cost_limit(),
+        "workspace_default_max_attempts": (
+            settings_row.effective_default_max_attempts()
+        ),
+        "max_jobs_per_day": settings_row.effective_max_jobs_per_day(),
+        "stuck_job_minutes": getattr(settings, "STUCK_JOB_MINUTES", 25),
+        "job_create_throttle": throttle_rates.get("job_create", "10/hour"),
+        "job_max_tokens": getattr(settings, "JOB_MAX_TOKENS", 500000),
+        "daily_token_limit": getattr(settings, "DAILY_TOKEN_LIMIT", 2000000),
+        "plan": user.plan,
+        "monthly_job_quota": quota,
+        "jobs_used_this_month": used,
+        "jobs_remaining_this_month": (
+            None if quota is None else max(0, quota - used)
+        ),
+    }
+
+
 class LimitsView(APIView):
     def get_permissions(self):
         if self.request.method == "PATCH":
@@ -424,27 +458,7 @@ class LimitsView(APIView):
         return [IsAuthenticated()]
 
     def _payload(self):
-        from .quotas import get_monthly_job_quota, jobs_used_this_month
-
-        settings_row = WorkspaceSettings.load()
-        throttle_rates = getattr(settings, "REST_FRAMEWORK", {}).get(
-            "DEFAULT_THROTTLE_RATES", {}
-        )
-        quota = get_monthly_job_quota(self.request.user)
-        used = jobs_used_this_month(self.request.user)
-        return {
-            "daily_cost_limit_usd": settings_row.effective_daily_cost_limit(),
-            "default_max_attempts": settings_row.effective_default_max_attempts(),
-            "max_jobs_per_day": settings_row.effective_max_jobs_per_day(),
-            "stuck_job_minutes": getattr(settings, "STUCK_JOB_MINUTES", 25),
-            "job_create_throttle": throttle_rates.get("job_create", "10/hour"),
-            "plan": self.request.user.plan,
-            "monthly_job_quota": quota,
-            "jobs_used_this_month": used,
-            "jobs_remaining_this_month": (
-                None if quota is None else max(0, quota - used)
-            ),
-        }
+        return _build_limits_payload(self.request.user)
 
     def get(self, request):
         return Response(self._payload())
@@ -457,3 +471,19 @@ class LimitsView(APIView):
             setattr(row, field, value)
         row.save()
         return Response(self._payload())
+
+
+class PersonalLimitsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response(_build_limits_payload(request.user))
+
+    def patch(self, request):
+        serializer = PersonalLimitsPatchSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        row = UserSafetySettings.load_for_user(request.user)
+        for field, value in serializer.validated_data.items():
+            setattr(row, field, value)
+        row.save()
+        return Response(_build_limits_payload(request.user))

@@ -10,6 +10,7 @@ import {
   sendVerificationEmail,
   updateLimits,
   updateMe,
+  updatePersonalLimits,
 } from "../api";
 import type { User, WorkspaceLimitsResponse } from "../api";
 import { CheckIcon, CloseIcon, MoonIcon, SunIcon } from "../components/Icons";
@@ -274,6 +275,8 @@ export default function Settings({
     }
   }
 
+  const isStaff = Boolean(user.is_staff);
+
   async function handleSaveLimits(e: FormEvent) {
     e.preventDefault();
     setSavingLimits(true);
@@ -281,16 +284,24 @@ export default function Settings({
     setLimitsFieldErrors({});
     setLimitsSaved(null);
     try {
-      const updated = await callApi((t) =>
-        updateLimits(t, {
+      let updated = await callApi((t) =>
+        updatePersonalLimits(t, {
           daily_cost_limit_usd: dailyCostInput.trim(),
           default_max_attempts: maxAttemptsInput.trim(),
-          max_jobs_per_day: maxJobsPerDayInput.trim(),
         }),
       );
+      if (isStaff) {
+        updated = await callApi((t) =>
+          updateLimits(t, {
+            max_jobs_per_day: maxJobsPerDayInput.trim(),
+          }),
+        );
+      }
       applyLimitsPayload(updated);
       onLimitsUpdated?.(updated);
-      setLimitsSaved("Safety limits updated.");
+      setLimitsSaved(
+        isStaff ? "Safety limits updated." : "Personal BYOK guardrails updated.",
+      );
     } catch (err) {
       if (err instanceof ApiError && err.fieldErrors) {
         setLimitsFieldErrors(err.fieldErrors);
@@ -304,15 +315,24 @@ export default function Settings({
   async function handleResetLimit(
     field: "daily_cost_limit_usd" | "default_max_attempts" | "max_jobs_per_day",
   ) {
+    if (field === "max_jobs_per_day" && !isStaff) return;
     setResettingField(field);
     setLimitsError(null);
     setLimitsFieldErrors({});
     setLimitsSaved(null);
     try {
-      const updated = await callApi((t) => updateLimits(t, { [field]: null }));
+      const updated = await callApi((t) =>
+        field === "max_jobs_per_day"
+          ? updateLimits(t, { max_jobs_per_day: null })
+          : updatePersonalLimits(t, { [field]: null }),
+      );
       applyLimitsPayload(updated);
       onLimitsUpdated?.(updated);
-      setLimitsSaved("Reset limit to .env default.");
+      setLimitsSaved(
+        field === "max_jobs_per_day"
+          ? "Reset daily job limit to workspace default."
+          : "Reset guardrail to workspace default.",
+      );
     } catch (err) {
       setLimitsError(friendlyError(err));
     } finally {
@@ -794,11 +814,11 @@ export default function Settings({
           >
             <div>
               <h2 className="text-[18px] font-semibold text-[#141619] m-0">
-                Workspace safety limits
+                Safety limits &amp; BYOK guardrails
               </h2>
               <p className="text-[12.5px] text-[#6B7280] mt-0.5 mb-0">
-                Daily cap, max attempts, and max jobs per day are editable here; the throttle and stuck timeout are set in backend{" "}
-                <span className="mono">.env</span>.
+                Personal spend and retry caps protect your own LLM API key. Platform compute limits are{" "}
+                {isStaff ? "editable by staff administrators" : "managed at the workspace level"}.
               </p>
             </div>
 
@@ -807,7 +827,11 @@ export default function Settings({
               onSubmit={handleSaveLimits}
               className="flex flex-col gap-4"
             >
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div
+                className={`grid grid-cols-1 gap-3 ${
+                  isStaff ? "sm:grid-cols-3" : "sm:grid-cols-2"
+                }`}
+              >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1.5">
                     <label
@@ -849,7 +873,7 @@ export default function Settings({
                     className="input-field mono tabular-nums min-h-[44px]"
                   />
                   <p className="text-[11.5px] text-[#6B7280] mt-1 mb-0">
-                    $0.01 – $1,000.00 daily cap across all jobs
+                    $0.01 – $1,000.00 personal daily cap across your jobs
                   </p>
                   {limitsFieldErrors.daily_cost_limit_usd && (
                     <p className="text-[12px] font-medium text-[#991B1B] mt-1 mb-0">
@@ -899,7 +923,7 @@ export default function Settings({
                     className="input-field mono tabular-nums min-h-[44px]"
                   />
                   <p className="text-[11.5px] text-[#6B7280] mt-1 mb-0">
-                    1 – 10 attempts default for new jobs
+                    1 – 10 attempts default for your new jobs
                   </p>
                   {limitsFieldErrors.default_max_attempts && (
                     <p className="text-[12px] font-medium text-[#991B1B] mt-1 mb-0">
@@ -908,55 +932,57 @@ export default function Settings({
                   )}
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <label
-                      htmlFor="limit-max-jobs-per-day"
-                      className="block text-[12.5px] font-semibold text-[#374151]"
-                    >
-                      Max jobs per day
-                    </label>
-                    <button
-                      type="button"
-                      disabled={loadingLimits || savingLimits || resettingField !== null}
-                      onClick={() => handleResetLimit("max_jobs_per_day")}
-                      className="text-[11.5px] font-semibold text-[#6B7280] hover:text-[#141619] bg-transparent border-0 p-0 cursor-pointer"
-                    >
-                      {resettingField === "max_jobs_per_day" ? "Resetting…" : "Reset"}
-                    </button>
-                  </div>
-                  <input
-                    id="limit-max-jobs-per-day"
-                    type="number"
-                    min="1"
-                    max="1000"
-                    step="1"
-                    inputMode="numeric"
-                    disabled={loadingLimits}
-                    value={maxJobsPerDayInput}
-                    onChange={(e) => {
-                      setMaxJobsPerDayInput(e.target.value);
-                      if (limitsError) setLimitsError(null);
-                      if (limitsSaved) setLimitsSaved(null);
-                      if (limitsFieldErrors.max_jobs_per_day) {
-                        setLimitsFieldErrors((prev) => {
-                          const { max_jobs_per_day: _, ...rest } = prev;
-                          return rest;
-                        });
-                      }
-                    }}
-                    aria-invalid={Boolean(limitsFieldErrors.max_jobs_per_day)}
-                    className="input-field mono tabular-nums min-h-[44px]"
-                  />
-                  <p className="text-[11.5px] text-[#6B7280] mt-1 mb-0">
-                    1 – 1,000 jobs started per UTC day
-                  </p>
-                  {limitsFieldErrors.max_jobs_per_day && (
-                    <p className="text-[12px] font-medium text-[#991B1B] mt-1 mb-0">
-                      {limitsFieldErrors.max_jobs_per_day}
+                {isStaff && (
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label
+                        htmlFor="limit-max-jobs-per-day"
+                        className="block text-[12.5px] font-semibold text-[#374151]"
+                      >
+                        Max jobs per day (admin)
+                      </label>
+                      <button
+                        type="button"
+                        disabled={loadingLimits || savingLimits || resettingField !== null}
+                        onClick={() => handleResetLimit("max_jobs_per_day")}
+                        className="text-[11.5px] font-semibold text-[#6B7280] hover:text-[#141619] bg-transparent border-0 p-0 cursor-pointer"
+                      >
+                        {resettingField === "max_jobs_per_day" ? "Resetting…" : "Reset"}
+                      </button>
+                    </div>
+                    <input
+                      id="limit-max-jobs-per-day"
+                      type="number"
+                      min="1"
+                      max="1000"
+                      step="1"
+                      inputMode="numeric"
+                      disabled={loadingLimits}
+                      value={maxJobsPerDayInput}
+                      onChange={(e) => {
+                        setMaxJobsPerDayInput(e.target.value);
+                        if (limitsError) setLimitsError(null);
+                        if (limitsSaved) setLimitsSaved(null);
+                        if (limitsFieldErrors.max_jobs_per_day) {
+                          setLimitsFieldErrors((prev) => {
+                            const { max_jobs_per_day: _, ...rest } = prev;
+                            return rest;
+                          });
+                        }
+                      }}
+                      aria-invalid={Boolean(limitsFieldErrors.max_jobs_per_day)}
+                      className="input-field mono tabular-nums min-h-[44px]"
+                    />
+                    <p className="text-[11.5px] text-[#6B7280] mt-1 mb-0">
+                      1 – 1,000 jobs started per UTC day
                     </p>
-                  )}
-                </div>
+                    {limitsFieldErrors.max_jobs_per_day && (
+                      <p className="text-[12px] font-medium text-[#991B1B] mt-1 mb-0">
+                        {limitsFieldErrors.max_jobs_per_day}
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               {limitsMeta?.plan && (
@@ -978,7 +1004,17 @@ export default function Settings({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {!isStaff && (
+                  <div className="rounded-2xl bg-[#F7F8FA] p-4 flex items-center justify-between gap-3">
+                    <span className="text-[13px] font-medium text-[#6B7280]">
+                      Max jobs per day
+                    </span>
+                    <span className="text-[14.5px] font-semibold tabular-nums text-[#141619]">
+                      {loadingLimits ? "…" : `${maxJobsPerDayInput} / day`}
+                    </span>
+                  </div>
+                )}
                 <div className="rounded-2xl bg-[#F7F8FA] p-4 flex items-center justify-between gap-3">
                   <span className="text-[13px] font-medium text-[#6B7280]">
                     Job create throttle
@@ -995,6 +1031,18 @@ export default function Settings({
                     {loadingLimits ? "…" : stuckJobTimeout}
                   </span>
                 </div>
+                {isStaff && (
+                  <div className="rounded-2xl bg-[#F7F8FA] p-4 flex items-center justify-between gap-3">
+                    <span className="text-[13px] font-medium text-[#6B7280]">
+                      Job token cap
+                    </span>
+                    <span className="text-[14.5px] font-semibold tabular-nums text-[#141619]">
+                      {loadingLimits
+                        ? "…"
+                        : `${((limitsMeta?.job_max_tokens ?? 500000) / 1000).toLocaleString()}k`}
+                    </span>
+                  </div>
+                )}
               </div>
 
               {limitsError && (
@@ -1021,7 +1069,11 @@ export default function Settings({
                   disabled={loadingLimits || savingLimits}
                   className="btn-obsidian min-h-[44px] px-5"
                 >
-                  {savingLimits ? "Saving…" : "Save limits"}
+                  {savingLimits
+                    ? "Saving…"
+                    : isStaff
+                      ? "Save limits"
+                      : "Save guardrails"}
                 </button>
               </div>
             </form>
