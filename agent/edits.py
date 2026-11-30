@@ -35,12 +35,49 @@ class EditParseError(JobFailed):
     pass
 
 
+def _extract_balanced_json(text):
+    decoder = json.JSONDecoder()
+    for target_types in (dict, (list,)):
+        for idx, ch in enumerate(text):
+            if ch not in "{[":
+                continue
+            try:
+                obj, end = decoder.raw_decode(text, idx)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(obj, target_types):
+                if isinstance(obj, list) and not all(
+                    isinstance(item, str) for item in obj
+                ):
+                    continue
+                return text[idx:end]
+    return None
+
+
 def strip_code_fence(text):
-    text = text.strip()
-    match = re.match(r"^```(?:json)?\s*\n?(.*?)\n?```$", text, re.S)
-    if match:
-        return match.group(1).strip()
-    return text
+    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.S).strip()
+    try:
+        json.loads(cleaned)
+        return cleaned
+    except json.JSONDecodeError:
+        pass
+
+    for match in re.finditer(r"```(?:json)?\s*\n?(.*?)\n?```", cleaned, re.S):
+        inner = match.group(1).strip()
+        try:
+            json.loads(inner)
+            return inner
+        except json.JSONDecodeError:
+            continue
+
+    extracted = _extract_balanced_json(cleaned)
+    if extracted is not None:
+        return extracted
+
+    full_fence = re.match(r"^```(?:json)?\s*\n?(.*?)\n?```$", cleaned, re.S)
+    if full_fence:
+        return full_fence.group(1).strip()
+    return cleaned
 
 
 def parse_edits(reply_text):
@@ -83,25 +120,37 @@ def resolve_in_workspace(root, path):
     return target
 
 
-def apply_edits(root, edits):
+def _plan_edits(root, edits, overwritable):
+    staged = {}
     changed = []
+    created = []
     for edit in edits:
         target = resolve_in_workspace(root, edit.path)
+        rel = target.relative_to(Path(root).resolve()).as_posix()
         if edit.search == "":
-            if target.exists():
+            existed = target.exists()
+            if target in staged or (existed and rel not in overwritable):
                 raise EditParseError(
                     f"Cannot create {edit.path}: the file already exists."
                 )
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(edit.replace, encoding="utf-8")
-            changed.append(edit.path)
+            staged[target] = (rel, edit.replace, not existed)
+            if edit.path not in changed:
+                changed.append(edit.path)
+            if not existed and rel not in created:
+                created.append(rel)
             continue
-        if not target.exists():
-            raise EditParseError(f"File not found: {edit.path}")
-        try:
-            original = target.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            raise EditParseError(f"Not a text file: {edit.path}")
+
+        if target in staged:
+            _, original, was_created = staged[target]
+        else:
+            if not target.exists():
+                raise EditParseError(f"File not found: {edit.path}")
+            try:
+                original = target.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                raise EditParseError(f"Not a text file: {edit.path}")
+            was_created = False
+
         count = original.count(edit.search)
         if count == 0:
             raise EditParseError(f"Search text not found in {edit.path}.")
@@ -110,9 +159,24 @@ def apply_edits(root, edits):
                 f"Search text matches {count} times in {edit.path}; "
                 "it must match exactly once."
             )
-        target.write_text(
-            original.replace(edit.search, edit.replace, 1),
-            encoding="utf-8",
-        )
-        changed.append(edit.path)
+        updated = original.replace(edit.search, edit.replace, 1)
+        staged[target] = (rel, updated, was_created)
+        if edit.path not in changed:
+            changed.append(edit.path)
+    return staged, changed, created
+
+
+def apply_edits_with_tracking(root, edits, *, overwritable_paths=None):
+    overwritable = {Path(p).as_posix() for p in (overwritable_paths or ())}
+    staged, changed, created = _plan_edits(root, edits, overwritable)
+    for target, (_, content, _) in staged.items():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    return changed, created
+
+
+def apply_edits(root, edits, *, overwritable_paths=None):
+    changed, _ = apply_edits_with_tracking(
+        root, edits, overwritable_paths=overwritable_paths
+    )
     return changed

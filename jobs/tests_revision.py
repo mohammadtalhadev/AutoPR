@@ -10,7 +10,9 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 
 from agent.pipeline import JobPipeline
+from agent.prompts import build_select_files_messages, build_write_code_messages
 from agent.steps import publish
+from github_integration.client import BOT_COMMENT_MARKER
 from github_integration.models import GitHubAccount
 from git_ops.workspace import Workspace
 from jobs.models import Job, LLMCall, PullRequest
@@ -125,7 +127,12 @@ class PublishRevisionTests(TestCase):
             "fake-token",
             "me/repo",
             57,
-            "Add multiply function\n\nAdds multiply(a, b).\n\nTests: 2 passed.",
+            (
+                "**`@autopr` made these changes:**\n\n"
+                "**Add multiply function**\n\n"
+                "Adds multiply(a, b).\n\n"
+                f"Tests: 2 passed.\n\n{BOT_COMMENT_MARKER}"
+            ),
         )
         mock_create.assert_not_called()
         self.assertEqual(PullRequest.objects.count(), 1)
@@ -277,3 +284,20 @@ class PipelineRevisionTests(TestCase):
         self.assertEqual(
             _branch_list(self.source), ["autopr/42-add-multiply", "main"]
         )
+
+    def test_revision_prompts_include_parent_pr_context(self):
+        revision = Job.objects.create(
+            user=self.user, repository=self.repo, source=Job.Source.PR_COMMENT,
+            kind=Job.Kind.REVISION, task_title="@autopr also add divide",
+            task_body="@autopr also add divide", base_branch=PR_BRANCH,
+            llm_provider=self.provider, parent=self.original,
+            pull_request=self.pr,
+        )
+        select_msgs = build_select_files_messages(
+            revision, [{"path": "calc.py", "size": 32}]
+        )
+        write_msgs = build_write_code_messages(
+            revision, [("calc.py", "def add(a, b):\n    return a + b\n")]
+        )
+        self.assertIn("Add a multiply function", select_msgs[1]["content"])
+        self.assertIn("Add multiply(a, b) returning a * b.", write_msgs[1]["content"])

@@ -10,7 +10,12 @@ def find_related_tests(changed_paths, workspace_root):
         suffix = rel_path.suffix
         parent = rel_path.parent
         name = rel_path.name
-        if ".test." in name or ".spec." in name or name.startswith("test_"):
+        if (
+            ".test." in name
+            or ".spec." in name
+            or name.startswith("test_")
+            or name.endswith(("_test.py", "_test.go"))
+        ):
             if (root / rel_path).is_file():
                 found.add(rel_path.as_posix())
             continue
@@ -21,6 +26,7 @@ def find_related_tests(changed_paths, workspace_root):
         ]
         if suffix == ".py":
             candidates.append(parent / f"test_{stem}.py")
+            candidates.append(parent / f"{stem}_test.py")
             candidates.append(Path("tests") / parent / f"test_{stem}.py")
         for candidate in candidates:
             if (root / candidate).is_file():

@@ -1,12 +1,18 @@
 import re
 
 MAX_REPO_MAP_CHARS = 10_000
+MAX_WRITE_REPO_PATHS_CHARS = 4_000
 MAX_DIFF_CHARS_IN_PR_TEXT = 8_000
 
 SELECT_FILES_SYSTEM = (
     "You are a code assistant. Answer with JSON only, no explanation, "
-    "no markdown: {\"files\": [\"path/to/file.py\", ...]} — up to 8 paths "
-    "from the repo map, the files most relevant to the issue."
+    'no markdown: {"files": ["path/to/file.py", ...]}. '
+    "Choose up to 8 existing paths copied verbatim from the Repo map below "
+    "that are most relevant to the issue. "
+    "NEVER include filenames that do not already exist in the Repo map "
+    "(do not list brand-new files you plan to create). "
+    'Return {"files": []} if creating brand-new files with no existing '
+    "file context needed."
 )
 
 WRITE_CODE_SYSTEM = (
@@ -14,8 +20,8 @@ WRITE_CODE_SYSTEM = (
     '{"summary": "one-line summary", "edits": [{"path": "relative/path", '
     '"search": "exact existing text", "replace": "new text"}]}. '
     "Each search must match exactly once in its file. "
-    "An empty search creates a new file. "
-    "Change only what the issue needs."
+    "An empty search creates a new file (missing parent directories are created "
+    "automatically). Change only what the issue needs."
 )
 
 PR_TEXT_SYSTEM = (
@@ -28,10 +34,17 @@ PR_TEXT_SYSTEM = (
 )
 
 
-def _format_repo_map(job, repo_map):
-    lines = [f"{entry['path']} ({entry['size']} bytes)" for entry in repo_map]
+def _format_repo_map(
+    job, repo_map, max_chars=MAX_REPO_MAP_CHARS, include_size=True
+):
+    def format_line(entry):
+        if include_size:
+            return f"{entry['path']} ({entry['size']} bytes)"
+        return entry["path"]
+
+    lines = [format_line(entry) for entry in repo_map]
     full_text = "\n".join(lines)
-    if len(full_text) <= MAX_REPO_MAP_CHARS:
+    if len(full_text) <= max_chars:
         return full_text
 
     task_text = f"{job.task_title} {job.task_body}".lower()
@@ -47,37 +60,61 @@ def _format_repo_map(job, repo_map):
     kept = []
     total = 0
     for entry in ranked:
-        line = f"{entry['path']} ({entry['size']} bytes)"
-        if kept and total + len(line) + 1 > MAX_REPO_MAP_CHARS:
+        line = format_line(entry)
+        if kept and total + len(line) + 1 > max_chars:
             break
         kept.append(line)
         total += len(line) + 1
     return "\n".join(kept)
 
 
+def _revision_context(job):
+    if getattr(job, "kind", None) != "REVISION" or not getattr(
+        job, "parent_id", None
+    ):
+        return ""
+    parent = job.parent
+    return f"\n\nOriginal PR task:\n{parent.task_title}\n{parent.task_body}"
+
+
 def build_select_files_messages(job, repo_map):
     files = _format_repo_map(job, repo_map)
+    context = _revision_context(job)
     return [
         {"role": "system", "content": SELECT_FILES_SYSTEM},
         {
             "role": "user",
             "content": (
                 f"Issue: {job.task_title}\n\n"
-                f"{job.task_body}\n\nRepo map:\n{files}"
+                f"{job.task_body}{context}\n\nRepo map:\n{files}"
             ),
         },
     ]
 
 
-def build_write_code_messages(job, files):
+def build_write_code_messages(job, files, repo_paths=None):
     parts = [f"--- {path} ---\n{content}" for path, content in files]
+    context = _revision_context(job)
+    files_body = (
+        "\n\n".join(parts)
+        if parts
+        else "(none — create the needed file(s) from scratch)"
+    )
+    sections = [f"Issue: {job.task_title}", f"{job.task_body}{context}"]
+    if repo_paths:
+        entries = [{"path": p, "size": 0} for p in repo_paths]
+        formatted_paths = _format_repo_map(
+            job,
+            entries,
+            max_chars=MAX_WRITE_REPO_PATHS_CHARS,
+            include_size=False,
+        )
+        if formatted_paths:
+            sections.append(f"Repo layout:\n{formatted_paths}")
+    sections.append(f"Files:\n{files_body}")
     return [
         {"role": "system", "content": WRITE_CODE_SYSTEM},
-        {
-            "role": "user",
-            "content": f"Issue: {job.task_title}\n\n{job.task_body}\n\nFiles:\n"
-            + "\n\n".join(parts),
-        },
+        {"role": "user", "content": "\n\n".join(sections)},
     ]
 
 

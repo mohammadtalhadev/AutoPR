@@ -1,10 +1,16 @@
 import json
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from jobs.models import Job, LLMCall, PullRequest
 
-from .edits import apply_edits, parse_edits, resolve_in_workspace, strip_code_fence
+from .edits import (
+    apply_edits_with_tracking,
+    parse_edits,
+    resolve_in_workspace,
+    strip_code_fence,
+)
 from .errors import JobFailed
 from .prompts import (
     build_pr_text_messages,
@@ -92,16 +98,19 @@ def build_repo_map(root):
     return entries
 
 
-def parse_selected_files(reply_text, repo_map):
-    known = {entry["path"] for entry in repo_map}
+def _normalize_repo_path(path):
+    cleaned = path.strip().strip("`")
+    cleaned = re.sub(r"\s+\(\d+\s+bytes\)$", "", cleaned)
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    return cleaned.lstrip("/")
+
+
+def _parse_file_list(reply_text):
     try:
         data = json.loads(strip_code_fence(reply_text))
     except json.JSONDecodeError:
-        return [
-            line.strip()
-            for line in reply_text.splitlines()
-            if line.strip() in known
-        ][:MAX_SELECTED_FILES]
+        return None
     if isinstance(data, list):
         paths = data
     elif isinstance(data, dict):
@@ -110,31 +119,115 @@ def parse_selected_files(reply_text, repo_map):
         raise JobFailed("LLM file selection reply is not valid JSON.")
     if not isinstance(paths, list):
         raise JobFailed("LLM file selection reply has no file list.")
-    return [p for p in paths if isinstance(p, str) and p in known][:MAX_SELECTED_FILES]
+    return [p for p in paths if isinstance(p, str)]
+
+
+def parse_selected_files(reply_text, repo_map):
+    known = {entry["path"] for entry in repo_map}
+    raw_paths = _parse_file_list(reply_text)
+    if raw_paths is None:
+        raw_paths = [
+            re.sub(r"^[-*]\s+", "", line.strip())
+            for line in reply_text.splitlines()
+        ]
+    selected = []
+    seen = set()
+    for raw in raw_paths:
+        normalized = _normalize_repo_path(raw)
+        if normalized in known and normalized not in seen:
+            seen.add(normalized)
+            selected.append(normalized)
+            if len(selected) >= MAX_SELECTED_FILES:
+                break
+    return selected
+
+
+def _is_explicit_empty_selection(reply_text):
+    raw_paths = _parse_file_list(reply_text)
+    return raw_paths is not None and len(raw_paths) == 0
+
+
+def _build_select_retry_message(reply_text, repo_map):
+    known = {entry["path"] for entry in repo_map}
+    try:
+        raw_paths = _parse_file_list(reply_text)
+    except JobFailed:
+        raw_paths = None
+    if raw_paths:
+        unknown = [
+            _normalize_repo_path(p)
+            for p in raw_paths
+            if _normalize_repo_path(p) not in known
+        ]
+        if unknown:
+            listed = ", ".join(unknown[:5])
+            return (
+                f"These paths do not exist in the Repo map: {listed}. "
+                "Do NOT list new files you plan to create. Return JSON ONLY "
+                'with existing paths from the Repo map, or {"files": []} '
+                "if creating brand-new files from scratch."
+            )
+    return (
+        "Your reply could not be parsed as a valid repo-map selection. "
+        'Reply with JSON ONLY: {"files": ["existing/path", ...]} using exact '
+        'paths from the Repo map, or {"files": []} if creating new files.'
+    )
+
+
+def _try_parse_selection(reply_text, repo_map):
+    try:
+        selected = parse_selected_files(reply_text, repo_map)
+        explicit_empty = _is_explicit_empty_selection(reply_text)
+        return selected, explicit_empty
+    except JobFailed:
+        return [], False
 
 
 def select_files(llm, job, workspace_root):
     repo_map = build_repo_map(workspace_root)
+    if not repo_map:
+        return []
     messages = build_select_files_messages(job, repo_map)
     reply = llm.chat(job, LLMCall.Purpose.SELECT_FILES, messages)
-    selected = parse_selected_files(reply, repo_map)
-    if not selected:
-        raise JobFailed("LLM selected no files from the repo map.")
-    return selected
+    selected, explicit_empty = _try_parse_selection(reply, repo_map)
+    if selected or explicit_empty:
+        return selected
+
+    retry_messages = [
+        *messages,
+        {"role": "assistant", "content": reply},
+        {"role": "user", "content": _build_select_retry_message(reply, repo_map)},
+    ]
+    retry_reply = llm.chat(job, LLMCall.Purpose.SELECT_FILES, retry_messages)
+    selected = parse_selected_files(retry_reply, repo_map)
+    if selected or _is_explicit_empty_selection(retry_reply):
+        return selected
+    raise JobFailed("LLM selected no files from the repo map.")
 
 
 @dataclass
 class WriteCodeResult:
     summary: str
     edited_paths: list
+    created_paths: list = field(default_factory=list)
 
 
-def write_code(llm, job, workspace_root, files, number=1, feedback=None, attempt=None):
+def write_code(
+    llm,
+    job,
+    workspace_root,
+    files,
+    number=1,
+    feedback=None,
+    attempt=None,
+    repo_paths=None,
+    overwritable_paths=None,
+):
     contents = []
     for path in files:
         target = resolve_in_workspace(workspace_root, path)
         contents.append((path, target.read_text(encoding="utf-8")))
-    messages = build_write_code_messages(job, contents)
+    messages = build_write_code_messages(job, contents, repo_paths=repo_paths)
     if feedback:
         messages.append(
             {
@@ -148,8 +241,12 @@ def write_code(llm, job, workspace_root, files, number=1, feedback=None, attempt
     purpose = LLMCall.Purpose.FIX if number > 1 else LLMCall.Purpose.WRITE_CODE
     reply = llm.chat(job, purpose, messages, attempt=attempt)
     summary, edits = parse_edits(reply)
-    edited = apply_edits(workspace_root, edits)
-    return WriteCodeResult(summary=summary, edited_paths=edited)
+    edited, created = apply_edits_with_tracking(
+        workspace_root, edits, overwritable_paths=overwritable_paths
+    )
+    return WriteCodeResult(
+        summary=summary, edited_paths=edited, created_paths=created
+    )
 
 
 def parse_pr_text(reply_text):
@@ -170,6 +267,7 @@ def parse_pr_text(reply_text):
 
 def publish(llm, job, diff, test_summary, attempt=None):
     from github_integration.client import (
+        BOT_COMMENT_MARKER,
         GitHubError,
         create_pull_request,
         post_pr_comment,
@@ -186,12 +284,18 @@ def publish(llm, job, diff, test_summary, attempt=None):
         raise JobFailed("Revision job has no pull request to reply on.")
     token = account.get_access_token()
     if job.kind == Job.Kind.REVISION:
+        comment_body = (
+            "**`@autopr` made these changes:**\n\n"
+            f"**{title}**\n\n"
+            f"{body}\n\n"
+            f"{BOT_COMMENT_MARKER}"
+        )
         try:
             post_pr_comment(
                 token,
                 job.repository.full_name,
                 job.pull_request.number,
-                f"{title}\n\n{body}",
+                comment_body,
             )
         except GitHubError as exc:
             raise JobFailed(f"Could not comment on the pull request: {exc}") from exc

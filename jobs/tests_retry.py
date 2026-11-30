@@ -1,6 +1,7 @@
 import itertools
 import json
 import shutil
+import subprocess
 import tempfile
 from datetime import timedelta
 from decimal import Decimal
@@ -675,6 +676,92 @@ class PipelineRetryTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, Job.Status.FAILED)
         self.assertEqual(sandbox.cleanup_calls, 1)
+
+    def test_new_file_created_in_attempt_1_retried_and_committed(self):
+        minimal = make_git_repo({"README.md": "# Blank project\n"})
+        try:
+            job = self._make_job(
+                task_title="Add billing helper",
+                task_body="Create billing.py and test_billing.py.",
+            )
+            llm = FakeLLM(
+                [
+                    json.dumps({"files": []}),
+                    json.dumps(
+                        {
+                            "summary": "Create billing module and tests",
+                            "edits": [
+                                {
+                                    "path": "src/billing.py",
+                                    "search": "",
+                                    "replace": "def total(x):\n    return x\n",
+                                },
+                                {
+                                    "path": "tests/test_billing.py",
+                                    "search": "",
+                                    "replace": "from src.billing import total\n\ndef test_total():\n    assert total(2) == 4\n",
+                                },
+                            ],
+                        }
+                    ),
+                    json.dumps(
+                        {
+                            "summary": "Rewrite billing.py with fix",
+                            "edits": [
+                                {
+                                    "path": "src/billing.py",
+                                    "search": "",
+                                    "replace": "def total(x):\n    return x * 2\n",
+                                }
+                            ],
+                        }
+                    ),
+                    _pr_text_reply(title="Add billing helper"),
+                ]
+            )
+            sandbox = ScriptedSandbox(
+                TestResult(0, "0 passed"),
+                [
+                    TestResult(1, "FAILED tests/test_billing.py::test_total"),
+                    TestResult(0, "1 passed"),
+                ],
+            )
+            with (
+                patch.object(
+                    GitHubAccount, "get_access_token", return_value="fake-token"
+                ),
+                patch(
+                    "github_integration.client.create_pull_request",
+                    return_value=FAKE_PR,
+                ),
+            ):
+                JobPipeline(
+                    job, llm=llm, sandbox=sandbox, clone_url=str(minimal)
+                ).run()
+            job.refresh_from_db()
+            self.assertEqual(job.status, Job.Status.SUCCEEDED)
+            self.assertEqual(job.attempts_used, 2)
+            fix_messages = llm.calls[2][1][1]["content"]
+            self.assertIn("--- src/billing.py ---", fix_messages)
+            self.assertIn("--- tests/test_billing.py ---", fix_messages)
+            tree = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(minimal),
+                    "ls-tree",
+                    "-r",
+                    "--name-only",
+                    job.work_branch,
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout.splitlines()
+            self.assertIn("src/billing.py", tree)
+            self.assertIn("tests/test_billing.py", tree)
+        finally:
+            shutil.rmtree(minimal, ignore_errors=True)
 
 
 class TestSelectionTests(SimpleTestCase):

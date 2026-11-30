@@ -15,6 +15,7 @@ from rest_framework.test import APIClient
 from agent.edits import Edit, EditParseError, apply_edits, parse_edits
 from agent.errors import JobFailed
 from agent.pipeline import JobPipeline
+from agent.prompts import build_write_code_messages
 from agent.steps import build_repo_map, parse_selected_files, select_files, write_code
 from github_integration.models import GitHubAccount
 from git_ops.workspace import Workspace
@@ -107,6 +108,18 @@ class EditParseTests(TestCase):
         _, edits = parse_edits(reply)
         self.assertEqual(len(edits), 1)
 
+    def test_parse_extracts_json_from_prose_and_think_tags(self):
+        payload = json.dumps(
+            {
+                "summary": "Create calc",
+                "edits": [{"path": "calc.py", "search": "", "replace": "x = 1\n"}],
+            }
+        )
+        reply = f"<think>plan</think>\nStep [1]:\n```json\n{payload}\n```\nDone."
+        summary, edits = parse_edits(reply)
+        self.assertEqual(summary, "Create calc")
+        self.assertEqual(len(edits), 1)
+
     def test_parse_invalid_json_raises(self):
         with self.assertRaises(EditParseError):
             parse_edits("this is not json at all")
@@ -165,6 +178,29 @@ class ApplyEditTests(TestCase):
         (self.root / "a.py").write_text("x\n", encoding="utf-8")
         with self.assertRaises(EditParseError):
             apply_edits(self.root, [Edit("a.py", "", "y\n")])
+
+    def test_apply_edits_supports_overwriting_job_created_file(self):
+        (self.root / "new.py").write_text("bad\n", encoding="utf-8")
+        changed = apply_edits(
+            self.root,
+            [Edit("new.py", "", "good\n")],
+            overwritable_paths={"new.py"},
+        )
+        self.assertEqual(changed, ["new.py"])
+        self.assertEqual((self.root / "new.py").read_text(encoding="utf-8"), "good\n")
+
+    def test_apply_edits_is_atomic_on_error(self):
+        (self.root / "a.py").write_text("x = 1\n", encoding="utf-8")
+        with self.assertRaises(EditParseError):
+            apply_edits(
+                self.root,
+                [
+                    Edit("new/created.py", "", "hello\n"),
+                    Edit("a.py", "missing", "x = 2"),
+                ],
+            )
+        self.assertFalse((self.root / "new/created.py").exists())
+        self.assertEqual((self.root / "a.py").read_text(encoding="utf-8"), "x = 1\n")
 
     def test_apply_path_traversal_rejected(self):
         for bad in (
@@ -323,12 +359,80 @@ class SelectFilesTests(TestCase):
         self.assertEqual(selected, ["a.py", "b.py"])
 
     def test_select_files_no_known_files_raises(self):
-        llm = FakeLLM([json.dumps({"files": ["nope.py"]})])
+        llm = FakeLLM([json.dumps({"files": ["nope.py"]})] * 2)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "a.py").write_text("x\n", encoding="utf-8")
             with self.assertRaises(JobFailed):
                 select_files(llm, self.job, root)
+        self.assertEqual(len(llm.calls), 2)
+
+    def test_select_files_extracts_json_from_prose_and_normalizes_paths(self):
+        reply = (
+            "<think>check repo</think>\n"
+            'Files:\n{"files": ["./a.py (10 bytes)", "`b.py`"]}'
+        )
+        llm = FakeLLM([reply])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.py").write_text("x\n", encoding="utf-8")
+            (root / "b.py").write_text("y\n", encoding="utf-8")
+            selected = select_files(llm, self.job, root)
+        self.assertEqual(selected, ["a.py", "b.py"])
+
+    def test_select_files_retries_when_model_lists_new_files(self):
+        llm = FakeLLM(
+            [
+                json.dumps({"files": ["calculator.py"]}),
+                json.dumps({"files": []}),
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text("# Demo\n", encoding="utf-8")
+            selected = select_files(llm, self.job, root)
+        self.assertEqual(selected, [])
+        self.assertEqual(len(llm.calls), 2)
+        self.assertIn("calculator.py", llm.calls[1][1][-1]["content"])
+
+    def test_select_files_retries_when_first_reply_is_prose_only(self):
+        llm = FakeLLM(
+            [
+                "Let me inspect the repository first.",
+                json.dumps({"files": ["README.md"]}),
+            ]
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text("# Demo\n", encoding="utf-8")
+            selected = select_files(llm, self.job, root)
+        self.assertEqual(selected, ["README.md"])
+        self.assertEqual(len(llm.calls), 2)
+
+    def test_select_files_empty_repo_map_returns_empty_without_llm_call(self):
+        llm = FakeLLM([])
+        with tempfile.TemporaryDirectory() as tmp:
+            selected = select_files(llm, self.job, Path(tmp))
+        self.assertEqual(selected, [])
+        self.assertEqual(llm.calls, [])
+
+    def test_select_files_explicit_empty_selection_returns_empty(self):
+        llm = FakeLLM([json.dumps({"files": []})])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text("# Demo\n", encoding="utf-8")
+            selected = select_files(llm, self.job, root)
+        self.assertEqual(selected, [])
+
+    def test_build_write_code_messages_shows_repo_layout_and_empty_files(self):
+        messages = build_write_code_messages(
+            self.job,
+            [],
+            repo_paths=["README.md", "src/app.py"],
+        )
+        content = messages[1]["content"]
+        self.assertIn("Repo layout:\nREADME.md\nsrc/app.py", content)
+        self.assertIn("(none — create the needed file(s) from scratch)", content)
 
 
 class WorkspaceTests(TestCase):
@@ -523,10 +627,12 @@ class PipelineTests(TestCase):
         self.assertEqual(events[-1].message, "Job succeeded.")
         self.assertIn("Pull request #57 opened.", [e.message for e in events])
 
-    def test_pipeline_without_provider_raises(self):
+    def test_pipeline_without_provider_fails_cleanly(self):
         job = self._make_job(llm_provider=None)
-        with self.assertRaises(JobFailed):
-            JobPipeline(job)
+        JobPipeline(job, clone_url=str(self.source)).run()
+        job.refresh_from_db()
+        self.assertEqual(job.status, Job.Status.FAILED)
+        self.assertIn("No LLM provider configured", job.error_message)
 
     def test_pipeline_cancel_requested(self):
         job = self._make_job(cancel_requested=True)

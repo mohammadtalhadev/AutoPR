@@ -8,7 +8,7 @@ from llm.client import LLMClient
 from sandbox.runner import DockerSandbox, TestResult, compute_setup_cache_key
 
 from .errors import JobCancelled, JobFailed
-from .steps import publish, select_files, write_code
+from .steps import build_repo_map, publish, select_files, write_code
 from .test_selection import find_related_tests
 
 MAX_DIFF_CHARS_IN_FEEDBACK = 8_000
@@ -47,15 +47,17 @@ class JobPipeline:
         elif job.llm_provider_id is not None:
             self.llm = LLMClient(job.llm_provider)
         else:
-            raise JobFailed(
-                "No LLM provider configured for this job. "
-                "Add a provider and set it as default."
-            )
+            self.llm = None
         self.sandbox = sandbox or DockerSandbox(job.repository)
         self._clone_url = clone_url
 
     def run(self):
         try:
+            if self.llm is None:
+                raise JobFailed(
+                    "No LLM provider configured for this job. "
+                    "Add a provider and set it as default."
+                )
             with Workspace(self.job, clone_url=self._clone_url) as ws:
                 self.stage("CLONING")
                 ws.clone_and_branch()
@@ -66,9 +68,17 @@ class JobPipeline:
                 baseline = self._baseline(ws)
                 self.stage("CONTEXT")
                 files = select_files(self.llm, self.job, ws.root)
-                self.log.emit(f"Selected {len(files)} file(s): {', '.join(files)}.")
+                repo_paths = [e["path"] for e in build_repo_map(ws.root)]
+                if files:
+                    self.log.emit(
+                        f"Selected {len(files)} file(s): {', '.join(files)}."
+                    )
+                else:
+                    self.log.emit(
+                        "No existing files selected; creating new file(s)."
+                    )
                 passed, last_attempt, edited_paths, test_result = self._retry_loop(
-                    ws, files, baseline
+                    ws, files, baseline, repo_paths=repo_paths
                 )
                 if not passed:
                     if (
@@ -164,10 +174,12 @@ class JobPipeline:
             )
         return baseline
 
-    def _retry_loop(self, ws, files, baseline):
+    def _retry_loop(self, ws, files, baseline, repo_paths=None):
         feedback = None
         summaries = []
         last_attempt = None
+        all_edited_paths = []
+        created_in_job = set()
         for number in range(1, self.job.max_attempts + 1):
             self.stage("CODING")
             attempt = JobAttempt.objects.create(
@@ -175,15 +187,25 @@ class JobPipeline:
             )
             self.job.attempts_used = number
             self.job.save(update_fields=["attempts_used"])
+            working_files = list(
+                dict.fromkeys(
+                    [
+                        *files,
+                        *(p for p in all_edited_paths if (ws.root / p).is_file()),
+                    ]
+                )
+            )
             try:
                 result = write_code(
                     self.llm,
                     self.job,
                     ws.root,
-                    files,
+                    working_files,
                     number=number,
                     feedback=feedback,
                     attempt=attempt,
+                    repo_paths=repo_paths,
+                    overwritable_paths=created_in_job,
                 )
             except JobFailed as exc:
                 attempt.status = JobAttempt.Status.ERROR
@@ -196,12 +218,16 @@ class JobPipeline:
                 )
                 last_attempt = attempt
                 continue
+            all_edited_paths = list(
+                dict.fromkeys([*all_edited_paths, *result.edited_paths])
+            )
+            created_in_job.update(result.created_paths)
             self.log.emit(
                 f"Applied {len(result.edited_paths)} edit(s): "
                 f"{', '.join(result.edited_paths)}."
             )
             self.stage("TESTING")
-            related = find_related_tests(result.edited_paths, ws.root)
+            related = find_related_tests(all_edited_paths, ws.root)
             if related and self.job.repository.test_command:
                 test_result = self.sandbox.test_subset(ws.root, related)
                 scoped = f" — scoped to {len(related)} test file(s)"
@@ -218,7 +244,7 @@ class JobPipeline:
             summaries.append((number, result.summary or f"attempt {number}"))
             last_attempt = attempt
             if test_result.no_new_failures(baseline):
-                return True, attempt, result.edited_paths, test_result
+                return True, attempt, all_edited_paths, test_result
             feedback = build_fix_feedback(
                 test_output=test_result.tail(lines=80),
                 baseline=baseline,
