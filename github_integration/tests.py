@@ -14,6 +14,7 @@ from .client import (
     delete_repo_webhook,
     get_collaborator_permission,
     list_issues,
+    list_repo_contents,
     list_repos,
     pick_verified_email,
     post_pr_comment,
@@ -370,6 +371,23 @@ class GitHubWebhookClientTests(TestCase):
             args[1],
             "https://api.github.com/repos/me/repo/collaborators/alice/permission",
         )
+
+    @patch("github_integration.client._request")
+    def test_list_repo_contents_returns_entries_and_handles_empty_repo(
+        self, mock_request
+    ):
+        mock_request.return_value = self._response(
+            [{"name": "test_app.py", "type": "file"}]
+        )
+        self.assertEqual(
+            list_repo_contents("tok", "me/repo"),
+            [{"name": "test_app.py", "type": "file"}],
+        )
+        mock_request.side_effect = GitHubError("Empty repo", status=409)
+        self.assertEqual(list_repo_contents("tok", "me/repo"), [])
+        mock_request.side_effect = GitHubError("Server error", status=500)
+        with self.assertRaises(GitHubError):
+            list_repo_contents("tok", "me/repo")
 
 
 class WebhookDeliveryModelTests(TestCase):

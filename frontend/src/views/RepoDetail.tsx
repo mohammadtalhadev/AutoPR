@@ -11,6 +11,8 @@ import {
   updateRepo,
 } from "../api";
 import type { Issue, Repository } from "../api";
+import type { LanguagePreset } from "../languagePresets";
+import LanguagePresetField from "../components/LanguagePresetField";
 import { scrollToElement } from "../utils/smoothScroll";
 import {
   ArrowLeftIcon,
@@ -48,6 +50,7 @@ export default function RepoDetail({
   const [error, setError] = useState<string | null>(null);
 
   const [enabled, setEnabled] = useState(false);
+  const [language, setLanguage] = useState("");
   const [setupCommand, setSetupCommand] = useState("");
   const [testCommand, setTestCommand] = useState("");
   const [dockerImage, setDockerImage] = useState("");
@@ -78,6 +81,7 @@ export default function RepoDetail({
       setRepo(fetchedRepo);
       setIssues(fetchedIssues);
       setEnabled(fetchedRepo.enabled);
+      setLanguage("");
       setSetupCommand(fetchedRepo.setup_command);
       setTestCommand(fetchedRepo.test_command);
       setDockerImage(fetchedRepo.docker_image);
@@ -122,7 +126,7 @@ export default function RepoDetail({
       if (!detected.detected) {
         setBanner({
           kind: "err",
-          text: "No supported marker file (package.json, requirements.txt, go.mod, composer.json) found at root.",
+          text: "No supported project or test files (Python, Node.js, Go, Rust, or PHP) were found.",
         });
         return;
       }
@@ -138,6 +142,17 @@ export default function RepoDetail({
     } finally {
       setDetecting(false);
     }
+  }
+
+  function handleLanguageSelect(
+    value: string,
+    preset: LanguagePreset | undefined,
+  ) {
+    setLanguage(value);
+    if (!preset) return;
+    setSetupCommand(preset.setupCommand);
+    setTestCommand(preset.testCommand);
+    setDockerImage(preset.dockerImage);
   }
 
   async function handleSave(e: FormEvent) {
@@ -434,6 +449,12 @@ export default function RepoDetail({
               className="w-5 h-5 accent-[#141619]"
             />
           </label>
+
+          <LanguagePresetField
+            value={language}
+            onSelect={handleLanguageSelect}
+            disabled={saving || detecting}
+          />
 
           <div>
             <label

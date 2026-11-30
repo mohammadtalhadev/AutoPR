@@ -297,3 +297,123 @@ class WebhookInstallTests(TestCase):
         mock_create.assert_not_called()
         self.repo.refresh_from_db()
         self.assertIsNone(self.repo.webhook_id)
+
+
+@override_settings(TOKEN_ENCRYPTION_KEY=TEST_KEY)
+class RepositoryAutoDetectTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            email="autodetect@example.com", password="secret123"
+        )
+        self.client.force_authenticate(user=self.user)
+        account = GitHubAccount(user=self.user, github_id=2, login="autodetect")
+        account.set_access_token("gho_testtoken")
+        account.save()
+        self.repo = Repository.objects.create(
+            owner=self.user,
+            github_id=77,
+            full_name="mohammadtalhadev/autopr-test-repo",
+            name="autopr-test-repo",
+            default_branch="main",
+        )
+
+    def _run_detect(self, tree):
+        def fake_get(token, full_name, path):
+            return tree.get(path)
+
+        def fake_list(token, full_name, path=""):
+            prefix = f"{path.strip('/')}/" if path else ""
+            entries = []
+            seen_dirs = set()
+            for item_path in sorted(tree):
+                if not item_path.startswith(prefix):
+                    continue
+                rest = item_path[len(prefix):]
+                if "/" in rest:
+                    dirname = rest.split("/", 1)[0]
+                    if dirname not in seen_dirs:
+                        seen_dirs.add(dirname)
+                        entries.append({"name": dirname, "type": "dir"})
+                elif rest:
+                    entries.append({"name": rest, "type": "file"})
+            return entries
+
+        with (
+            patch("repositories.views.get_repo_file", side_effect=fake_get),
+            patch("repositories.views.list_repo_contents", side_effect=fake_list),
+        ):
+            return self.client.get(
+                reverse("repository-detect-config", args=[self.repo.id])
+            )
+
+    def test_bare_python_repo_without_requirements_uses_pytest_directly(self):
+        response = self._run_detect(
+            {"app.py": "def add(a, b): return a + b\n", "test_app.py": "def test_add(): pass\n"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["detected"], "python")
+        self.assertEqual(response.data["file"], "test_app.py")
+        self.assertEqual(response.data["docker_image"], "python:3.12-slim")
+        self.assertEqual(response.data["setup_command"], "pip install pytest")
+        self.assertEqual(response.data["test_command"], "python -m pytest -q")
+
+    def test_python_requirements_without_pytest_appends_pip_install_pytest(self):
+        response = self._run_detect(
+            {"requirements.txt": "flask==3.0.0\n", "test_api.py": ""}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["setup_command"],
+            "pip install -r requirements.txt && pip install pytest",
+        )
+        self.assertEqual(response.data["test_command"], "python -m pytest -q")
+
+    def test_django_repo_detects_manage_py_test(self):
+        response = self._run_detect(
+            {"manage.py": "", "requirements.txt": "Django>=5.0\n"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["setup_command"], "pip install -r requirements.txt")
+        self.assertEqual(response.data["test_command"], "python manage.py test")
+
+    def test_node_pnpm_engines_and_placeholder_test_fallback(self):
+        response = self._run_detect(
+            {
+                "package.json": (
+                    '{"engines": {"node": ">=20 <21"}, '
+                    '"scripts": {"test": "echo \\"Error: no test specified\\" && exit 1", "lint": "eslint ."}}'
+                ),
+                "pnpm-lock.yaml": "",
+            }
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["docker_image"], "node:20-slim")
+        self.assertEqual(
+            response.data["setup_command"],
+            "corepack enable && pnpm install --frozen-lockfile",
+        )
+        self.assertEqual(response.data["test_command"], "pnpm run lint")
+
+    def test_rust_and_monorepo_fallback(self):
+        rust_res = self._run_detect({"Cargo.toml": '[package]\nname = "demo"\n'})
+        self.assertEqual(rust_res.status_code, 200)
+        self.assertEqual(rust_res.data["detected"], "rust")
+        self.assertEqual(rust_res.data["docker_image"], "rust:1.80-slim")
+        self.assertEqual(rust_res.data["setup_command"], "cargo fetch")
+        self.assertEqual(rust_res.data["test_command"], "cargo test")
+
+        mono_res = self._run_detect(
+            {"README.md": "", "backend/requirements.txt": "pytest\n"}
+        )
+        self.assertEqual(mono_res.status_code, 200)
+        self.assertEqual(mono_res.data["detected"], "python")
+        self.assertEqual(mono_res.data["file"], "backend/requirements.txt")
+        self.assertEqual(
+            mono_res.data["setup_command"],
+            "cd backend && pip install -r requirements.txt",
+        )
+        self.assertEqual(
+            mono_res.data["test_command"],
+            "cd backend && python -m pytest -q",
+        )

@@ -216,6 +216,24 @@ def get_repo_file(token, full_name, path):
     return base64.b64decode(content).decode("utf-8", errors="replace")
 
 
+def list_repo_contents(token, full_name, path=""):
+    clean_path = path.strip("/")
+    url = f"{GITHUB_API}/repos/{full_name}/contents"
+    if clean_path:
+        url = f"{url}/{clean_path}"
+    try:
+        data = _request("GET", url, token).json()
+    except GitHubError as exc:
+        if exc.status in (404, 409):
+            return []
+        raise
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    if isinstance(data, dict):
+        return [data]
+    return []
+
+
 def get_issue(token, full_name, number):
     data = _request(
         "GET", f"{GITHUB_API}/repos/{full_name}/issues/{number}", token

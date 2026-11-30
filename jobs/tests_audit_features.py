@@ -395,14 +395,39 @@ class DetectConfigTests(TestCase):
         self.client.force_authenticate(self.user)
 
     def _detect(self, files):
-        def fake_get(token, full_name, path):
-            return "contents" if path in files else None
+        contents = files if isinstance(files, dict) else {p: "contents" for p in files}
 
-        with patch("repositories.views.get_repo_file", side_effect=fake_get):
+        def fake_get(token, full_name, path):
+            return contents.get(path)
+
+        def fake_list(token, full_name, path=""):
+            prefix = f"{path.strip('/')}/" if path else ""
+            entries = []
+            seen_dirs = set()
+            for item_path in sorted(contents):
+                if not item_path.startswith(prefix):
+                    continue
+                rest = item_path[len(prefix):]
+                if "/" in rest:
+                    dirname = rest.split("/", 1)[0]
+                    if dirname not in seen_dirs:
+                        seen_dirs.add(dirname)
+                        entries.append({"name": dirname, "type": "dir"})
+                elif rest:
+                    entries.append({"name": rest, "type": "file"})
+            return entries
+
+        with (
+            patch("repositories.views.get_repo_file", side_effect=fake_get),
+            patch("repositories.views.list_repo_contents", side_effect=fake_list),
+        ):
             return self.client.get(f"/api/repos/{self.repo.id}/detect-config/")
 
     def test_node_repo_suggests_node_commands(self):
-        response = self._detect({"package.json"})
+        response = self._detect({
+            "package.json": '{"scripts": {"test": "vitest"}}',
+            "package-lock.json": "{}",
+        })
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["detected"], "node")
         self.assertEqual(response.data["file"], "package.json")
@@ -411,14 +436,14 @@ class DetectConfigTests(TestCase):
         self.assertEqual(response.data["test_command"], "npm test")
 
     def test_python_repo_suggests_python_commands(self):
-        response = self._detect({"requirements.txt"})
+        response = self._detect({"requirements.txt": "pytest\n"})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["detected"], "python")
         self.assertEqual(response.data["docker_image"], "python:3.12-slim")
         self.assertEqual(
             response.data["setup_command"], "pip install -r requirements.txt"
         )
-        self.assertEqual(response.data["test_command"], "pytest")
+        self.assertEqual(response.data["test_command"], "python -m pytest -q")
 
     def test_go_repo_suggests_go_commands(self):
         response = self._detect({"go.mod"})

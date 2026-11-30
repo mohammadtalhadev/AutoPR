@@ -16,7 +16,7 @@ function fallbackByLanguage(language: string): DetectedRepoConfig {
   const lang = language.toLowerCase();
   if (lang === "typescript" || lang === "javascript") {
     return {
-      setup_command: "npm ci",
+      setup_command: "if [ -f package-lock.json ]; then npm ci; else npm install; fi",
       test_command: "npm test",
       docker_image: "node:22-slim",
       source: `${language} language default`,
@@ -24,7 +24,8 @@ function fallbackByLanguage(language: string): DetectedRepoConfig {
   }
   if (lang === "python") {
     return {
-      setup_command: "pip install -r requirements.txt",
+      setup_command:
+        "if [ -f requirements.txt ]; then pip install -r requirements.txt; fi && pip install pytest",
       test_command: "python -m pytest -q",
       docker_image: "python:3.12-slim",
       source: "Python language default",
@@ -106,19 +107,39 @@ export async function autoDetectRepoConfig(
           };
         }
 
+        const hasPyTestFile = items.some(
+          (item) =>
+            item.name.endsWith(".py") &&
+            (item.name.startsWith("test_") || item.name.endsWith("_test.py")),
+        );
         if (
           names.has("requirements.txt") ||
+          names.has("requirements-dev.txt") ||
           names.has("pyproject.toml") ||
-          names.has("setup.py")
+          names.has("manage.py") ||
+          names.has("setup.py") ||
+          hasPyTestFile
         ) {
-          const setupCmd = names.has("requirements.txt")
-            ? "pip install -r requirements.txt"
-            : "pip install -e .";
+          const setupParts: string[] = [];
+          if (names.has("requirements.txt")) {
+            setupParts.push("pip install -r requirements.txt");
+          } else if (names.has("pyproject.toml") || names.has("setup.py")) {
+            setupParts.push("pip install -e .");
+          }
+          if (names.has("manage.py")) {
+            return {
+              setup_command: setupParts.join(" && "),
+              test_command: "python manage.py test",
+              docker_image: "python:3.12-slim",
+              source: "detected from Django project",
+            };
+          }
+          setupParts.push("pip install pytest");
           return {
-            setup_command: setupCmd,
+            setup_command: setupParts.join(" && "),
             test_command: "python -m pytest -q",
             docker_image: "python:3.12-slim",
-            source: "detected from Python manifest",
+            source: "detected from Python files",
           };
         }
 

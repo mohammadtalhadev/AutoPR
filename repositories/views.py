@@ -9,6 +9,7 @@ from github_integration.client import (
     delete_repo_webhook,
     get_repo_file,
     list_issues,
+    list_repo_contents,
     list_repos,
 )
 from sandbox.prune import clear_repo_cache
@@ -91,7 +92,10 @@ class RepositoryViewSet(
             )
         try:
             payload = detect_repository_config(
-                repo, token, fetch_file=get_repo_file
+                repo,
+                token,
+                fetch_file=get_repo_file,
+                list_contents=list_repo_contents,
             )
         except GitHubError as exc:
             return Response(

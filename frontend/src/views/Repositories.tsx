@@ -279,7 +279,7 @@ export default function Repositories({
       if (!detected.detected) {
         setBanner({
           kind: "err",
-          text: `No supported marker file found at root for ${repo.full_name}. Configure commands manually.`,
+          text: `No supported project or test files found for ${repo.full_name}. Configure commands manually.`,
         });
         setConfiguringRepo(repo);
         return;

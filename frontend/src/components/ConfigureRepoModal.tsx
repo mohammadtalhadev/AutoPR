@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { detectRepoConfig, friendlyError, updateRepo } from "../api";
 import type { Repository } from "../api";
+import type { LanguagePreset } from "../languagePresets";
 import { CloseIcon, SparkIcon } from "./Icons";
+import LanguagePresetField from "./LanguagePresetField";
 import Modal from "./Modal";
 
 interface ConfigureRepoModalProps {
@@ -21,6 +23,7 @@ export default function ConfigureRepoModal({
   onViewRepoDetail,
 }: ConfigureRepoModalProps) {
   const [enabled, setEnabled] = useState(false);
+  const [language, setLanguage] = useState("");
   const [setupCommand, setSetupCommand] = useState("");
   const [testCommand, setTestCommand] = useState("");
   const [dockerImage, setDockerImage] = useState("");
@@ -32,6 +35,7 @@ export default function ConfigureRepoModal({
   useEffect(() => {
     if (!repo) return;
     setEnabled(repo.enabled);
+    setLanguage("");
     setSetupCommand(repo.setup_command);
     setTestCommand(repo.test_command);
     setDockerImage(repo.docker_image);
@@ -51,7 +55,7 @@ export default function ConfigureRepoModal({
       const detected = await callApi((t) => detectRepoConfig(t, repo.id));
       if (!detected.detected) {
         setStatusNote(
-          "No package.json, requirements.txt, go.mod, or composer.json found at the repository root. Enter commands manually.",
+          "No supported project or test files (Python, Node.js, Go, Rust, or PHP) were found. Enter commands manually.",
         );
         return;
       }
@@ -66,6 +70,17 @@ export default function ConfigureRepoModal({
     } finally {
       setDetecting(false);
     }
+  }
+
+  function handleLanguageSelect(
+    value: string,
+    preset: LanguagePreset | undefined,
+  ) {
+    setLanguage(value);
+    if (!preset) return;
+    setSetupCommand(preset.setupCommand);
+    setTestCommand(preset.testCommand);
+    setDockerImage(preset.dockerImage);
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -188,6 +203,12 @@ export default function ConfigureRepoModal({
               <span className="toggle-thumb" />
             </button>
           </div>
+
+          <LanguagePresetField
+            value={language}
+            onSelect={handleLanguageSelect}
+            disabled={saving || detecting}
+          />
 
           <div>
             <label
