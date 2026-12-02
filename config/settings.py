@@ -323,12 +323,22 @@ SANDBOX_CPUS = int(os.environ.get("SANDBOX_CPUS", "2"))
 JOB_TIME_LIMIT_SECONDS = int(os.environ.get("JOB_TIME_LIMIT_SECONDS", "1200"))
 STUCK_JOB_MINUTES = int(os.environ.get("STUCK_JOB_MINUTES", "25"))
 DAILY_COST_LIMIT_USD = Decimal(os.environ.get("DAILY_COST_LIMIT_USD", "5.00"))
-# Jobs a user may start per UTC day, by plan. Staff can set one workspace-wide
-# override in Settings, which then applies to every plan.
-PLAN_MAX_JOBS_PER_DAY = {
-    "FREE": int(os.environ.get("MAX_JOBS_PER_DAY_FREE", "5")),
-    "PRO": int(os.environ.get("MAX_JOBS_PER_DAY_PRO", "20")),
-    "TEAM": int(os.environ.get("MAX_JOBS_PER_DAY_TEAM", "100")),
+# Jobs per UTC month (None = no cap) and per UTC day. Staff can set one
+# workspace-wide daily override in Settings. Keep in sync with
+# frontend/src/utils/plans.ts.
+PLANS = {
+    "FREE": {
+        "monthly_jobs": 10,
+        "max_jobs_per_day": int(os.environ.get("MAX_JOBS_PER_DAY_FREE", "5")),
+    },
+    "PRO": {
+        "monthly_jobs": 100,
+        "max_jobs_per_day": int(os.environ.get("MAX_JOBS_PER_DAY_PRO", "20")),
+    },
+    "TEAM": {
+        "monthly_jobs": None,
+        "max_jobs_per_day": int(os.environ.get("MAX_JOBS_PER_DAY_TEAM", "100")),
+    },
 }
 JOB_MAX_TOKENS = int(os.environ.get("JOB_MAX_TOKENS", "500000"))
 DAILY_TOKEN_LIMIT = int(os.environ.get("DAILY_TOKEN_LIMIT", "2000000"))

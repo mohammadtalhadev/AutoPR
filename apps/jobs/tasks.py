@@ -21,9 +21,13 @@ from apps.llm.models import LLMProvider
 from apps.llm.platform import is_platform_llm_enabled, platform_model_id
 
 from .events import EventLog
-from .models import Job, JobEvent, PRComment, PullRequest, get_default_max_attempts
-from .quotas import check_monthly_plan_quota, check_platform_llm_quota
-from .services import check_daily_job_limit
+from .limits import effective_limits
+from .models import Job, JobEvent, PRComment, PullRequest
+from .quotas import (
+    check_daily_job_limit,
+    check_monthly_plan_quota,
+    check_platform_llm_quota,
+)
 
 AUTOPR_TRIGGER_RE = re.compile(r"(?<!\w)@autopr\b", re.IGNORECASE)
 
@@ -349,7 +353,7 @@ def _start_revision_job(
         provider = LLMProvider.objects.filter(
             user=repo.owner, is_default=True
         ).first()
-        max_attempts = get_default_max_attempts(repo.owner)
+        max_attempts = effective_limits(repo.owner).default_max_attempts
         budget = Job._meta.get_field("budget_usd").default
         parent = None
     use_platform_llm = False

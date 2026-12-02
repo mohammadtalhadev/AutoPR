@@ -2,17 +2,35 @@ from django.conf import settings
 from django.utils import timezone
 from rest_framework.exceptions import Throttled
 
+from apps.jobs.limits import effective_limits, plan_limits
 from apps.jobs.models import Job
 
-PLAN_QUOTAS = {
-    "FREE": 10,
-    "PRO": 100,
-    "TEAM": None,
-}
+
+def check_job_quotas(user):
+    """Raise Throttled if `user` may not start another job today or this month."""
+    check_daily_job_limit(user)
+    check_monthly_plan_quota(user)
+
+
+def jobs_used_today(user):
+    return Job.objects.filter(
+        user=user, created_at__date=timezone.now().date()
+    ).count()
+
+
+def check_daily_job_limit(user):
+    limit = effective_limits(user).max_jobs_per_day
+    if jobs_used_today(user) >= limit:
+        raise Throttled(
+            detail=(
+                f"Daily job limit reached ({limit} jobs). "
+                "Resets tomorrow (UTC)."
+            )
+        )
 
 
 def get_monthly_job_quota(user):
-    return PLAN_QUOTAS.get(user.plan)
+    return plan_limits(user.plan)["monthly_jobs"]
 
 
 def jobs_used_this_month(user):

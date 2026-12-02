@@ -1,37 +1,17 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.utils import timezone
-from rest_framework.exceptions import Throttled, ValidationError
+from rest_framework.exceptions import ValidationError
 
 from apps.github_integration.client import GitHubError, get_issue
 from apps.github_integration.models import GitHubAccount
 from apps.llm.models import LLMProvider
 from apps.llm.platform import is_platform_llm_enabled, platform_model_id
 
-from .models import (
-    Job,
-    JobEvent,
-    PullRequest,
-    get_max_jobs_per_day,
-)
-from .quotas import check_monthly_plan_quota, check_platform_llm_quota
+from .models import Job, JobEvent, PullRequest
+from .quotas import check_job_quotas, check_platform_llm_quota
 
 User = get_user_model()
-
-
-def check_daily_job_limit(user):
-    limit = get_max_jobs_per_day(user)
-    used = Job.objects.filter(
-        user=user, created_at__date=timezone.now().date()
-    ).count()
-    if used >= limit:
-        raise Throttled(
-            detail=(
-                f"Daily job limit reached ({limit} jobs). "
-                "Resets tomorrow (UTC)."
-            )
-        )
 
 
 def resolve_job_provider(user, selected_provider):
@@ -82,8 +62,7 @@ def create_job_from_serializer(
     get_issue_fn=get_issue,
     delay_fn=None,
 ):
-    check_daily_job_limit(user)
-    check_monthly_plan_quota(user)
+    check_job_quotas(user)
     repo = serializer.validated_data["repository"]
     issue_number = serializer.validated_data.get("issue_number")
     selected_provider = serializer.validated_data.pop("llm_provider", None)
@@ -154,6 +133,7 @@ def create_job_from_serializer(
 
 
 def create_retry_job(original, user, *, delay_fn=None):
+    check_job_quotas(user)
     provider, use_platform_llm = _resolve_llm_target(
         user,
         original.llm_provider,

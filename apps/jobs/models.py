@@ -317,21 +317,6 @@ class WorkspaceSettings(models.Model):
     )
     updated_at = models.DateTimeField(auto_now=True)
 
-    def effective_daily_cost_limit(self):
-        if self.daily_cost_limit_usd is not None:
-            return self.daily_cost_limit_usd
-        return settings.DAILY_COST_LIMIT_USD
-
-    def effective_default_max_attempts(self):
-        if self.default_max_attempts is not None:
-            return self.default_max_attempts
-        return Job._meta.get_field("max_attempts").default
-
-    def effective_max_jobs_per_day(self, plan=None):
-        if self.max_jobs_per_day is not None:
-            return self.max_jobs_per_day
-        return plan_max_jobs_per_day(plan)
-
 
 class UserSafetySettings(models.Model):
     user = models.OneToOneField(
@@ -358,29 +343,3 @@ def get_user_safety_settings(user):
     """The user's personal limit overrides, created on first use."""
     row, _ = UserSafetySettings.objects.get_or_create(user=user)
     return row
-
-
-def get_daily_cost_limit(user=None):
-    if user is not None:
-        personal = UserSafetySettings.objects.filter(user=user).first()
-        if personal is not None and personal.daily_cost_limit_usd is not None:
-            return personal.daily_cost_limit_usd
-    return get_workspace_settings().effective_daily_cost_limit()
-
-
-def get_default_max_attempts(user=None):
-    if user is not None:
-        personal = UserSafetySettings.objects.filter(user=user).first()
-        if personal is not None and personal.default_max_attempts is not None:
-            return personal.default_max_attempts
-    return get_workspace_settings().effective_default_max_attempts()
-
-
-def plan_max_jobs_per_day(plan):
-    limits = settings.PLAN_MAX_JOBS_PER_DAY
-    return limits.get(plan, limits["FREE"])
-
-
-def get_max_jobs_per_day(user=None):
-    plan = getattr(user, "plan", None)
-    return get_workspace_settings().effective_max_jobs_per_day(plan)

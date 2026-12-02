@@ -12,7 +12,8 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from openai import OpenAI
 
-from apps.jobs.models import Job, LLMCall, get_daily_cost_limit
+from apps.jobs.limits import effective_limits
+from apps.jobs.models import Job, LLMCall
 
 MILLION = Decimal(1_000_000)
 
@@ -171,7 +172,7 @@ class LLMClient:
             total_out=Coalesce(Sum("output_tokens"), 0),
         )
         spent_today = today_agg["total_cost"]
-        limit = get_daily_cost_limit(job.user)
+        limit = effective_limits(job.user).daily_cost_limit_usd
         if spent_today >= limit:
             raise LLMDailyLimitExceeded(
                 f"Daily LLM cost limit reached (${limit})"

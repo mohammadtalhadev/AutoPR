@@ -6,6 +6,7 @@ from apps.llm.models import LLMProvider
 from apps.llm.platform import find_platform_model
 from apps.repositories.models import Repository
 
+from .limits import effective_limits
 from .models import (
     Job,
     JobAttempt,
@@ -13,7 +14,6 @@ from .models import (
     LLMCall,
     PRComment,
     PullRequest,
-    get_default_max_attempts,
 )
 
 
@@ -337,7 +337,7 @@ class JobCreateSerializer(serializers.Serializer):
             data["base_branch"] = branch
         request = self.context.get("request")
         user = request.user if request and request.user.is_authenticated else None
-        data.setdefault("max_attempts", get_default_max_attempts(user))
+        data.setdefault("max_attempts", effective_limits(user).default_max_attempts)
         return data
 
     def create(self, validated_data):
