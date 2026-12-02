@@ -15,7 +15,13 @@ from apps.github_integration.checks import check_token_encryption_key
 from apps.github_integration.crypto import decrypt_token, encrypt_token
 from apps.jobs.models import LLMCall
 from apps.jobs.tests.test_audit_features import _make_account, _make_provider
-from apps.jobs.tests.test_harden import FERNET_KEY, _make_job, _make_repo, _make_user
+from apps.jobs.tests.test_harden import (
+    FERNET_KEY,
+    _make_job,
+    _make_repo,
+    _make_user,
+    plans_with_daily_limits,
+)
 from apps.llm.client import (
     LLMDailyLimitExceeded,
     LLMClient,
@@ -113,7 +119,7 @@ class DailyLimitTests(TestCase):
 # The hourly throttle is under test, so the per-plan daily cap must not fire first.
 @override_settings(
     TOKEN_ENCRYPTION_KEY=FERNET_KEY,
-    PLAN_MAX_JOBS_PER_DAY={"FREE": 100, "PRO": 100, "TEAM": 100},
+    PLANS=plans_with_daily_limits(FREE=100, PRO=100, TEAM=100),
 )
 class ThrottleTests(TestCase):
     def setUp(self):

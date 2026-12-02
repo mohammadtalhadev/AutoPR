@@ -7,13 +7,20 @@ from rest_framework.exceptions import Throttled
 from rest_framework.test import APIClient
 
 from apps.jobs.models import Job
+from apps.jobs.services import create_retry_job
 from apps.jobs.quotas import (
     check_monthly_plan_quota,
     get_monthly_job_quota,
     jobs_used_this_month,
 )
 from apps.jobs.tests.test_audit_features import _make_account, _make_provider
-from apps.jobs.tests.test_harden import FERNET_KEY, _make_job, _make_repo, _make_user
+from apps.jobs.tests.test_harden import (
+    FERNET_KEY,
+    _make_job,
+    _make_repo,
+    _make_user,
+    plans_with_daily_limits,
+)
 
 
 class PlanQuotaTests(TestCase):
@@ -104,7 +111,7 @@ class LimitsPayloadPlanTests(TestCase):
 # Monthly quotas are under test, so the per-plan daily cap must not fire first.
 @override_settings(
     TOKEN_ENCRYPTION_KEY=FERNET_KEY,
-    PLAN_MAX_JOBS_PER_DAY={"FREE": 100, "PRO": 100, "TEAM": 100},
+    PLANS=plans_with_daily_limits(FREE=100, PRO=100, TEAM=100),
 )
 class PlanEnforcementWiringTests(TestCase):
     def setUp(self):
@@ -136,6 +143,14 @@ class PlanEnforcementWiringTests(TestCase):
         response = self._create_job()
         self.assertEqual(response.status_code, 429)
         self.assertIn("Monthly job limit reached", response.data["detail"])
+
+    def test_retry_service_checks_quota_itself(self):
+        # Quotas run inside create_retry_job, so no caller can skip them.
+        original = _make_job(self.user, self.repo, status=Job.Status.FAILED)
+        for _ in range(9):
+            _make_job(self.user, self.repo)
+        with self.assertRaises(Throttled):
+            create_retry_job(original, self.user)
 
     def test_team_create_never_blocked(self):
         self.user.plan = "TEAM"

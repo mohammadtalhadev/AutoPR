@@ -79,7 +79,7 @@ class PlatformLLMAPITests(TestCase):
 
     def test_create_job_falls_back_to_platform_llm_when_no_user_provider(self):
         with (
-            patch("apps.jobs.views.run_job.delay") as mock_delay,
+            patch("apps.jobs.views.jobs.run_job.delay") as mock_delay,
             self.captureOnCommitCallbacks(execute=True),
         ):
             res = self.client.post(
@@ -101,7 +101,7 @@ class PlatformLLMAPITests(TestCase):
         provider.set_api_key("gsk_userkey_1234")
         provider.save()
 
-        with patch("apps.jobs.views.run_job.delay"):
+        with patch("apps.jobs.views.jobs.run_job.delay"):
             res = self.client.post(
                 "/api/jobs/",
                 self._job_payload(use_platform_llm=True),
@@ -131,7 +131,7 @@ class PlatformLLMAPITests(TestCase):
         self.assertIn("use_platform_llm", res.data)
 
     def test_platform_quota_blocks_after_cap_until_user_adds_own_key(self):
-        with patch("apps.jobs.views.run_job.delay"):
+        with patch("apps.jobs.views.jobs.run_job.delay"):
             first = self.client.post(
                 "/api/jobs/", self._job_payload(), format="json"
             )
@@ -160,7 +160,7 @@ class PlatformLLMAPITests(TestCase):
         provider.set_api_key("gsk_userkey_5678")
         provider.save()
 
-        with patch("apps.jobs.views.run_job.delay"):
+        with patch("apps.jobs.views.jobs.run_job.delay"):
             own_job = self.client.post(
                 "/api/jobs/", self._job_payload(), format="json"
             )
@@ -204,7 +204,7 @@ class PlatformLLMAPITests(TestCase):
         provider.set_api_key("gsk_userkey_5678")
         provider.save()
 
-        with patch("apps.jobs.views.run_job.delay"):
+        with patch("apps.jobs.views.jobs.run_job.delay"):
             res = self.client.post(f"/api/jobs/{failed.id}/retry/")
         self.assertEqual(res.status_code, 202)
         self.assertEqual(res.data["llm_provider"], provider.id)

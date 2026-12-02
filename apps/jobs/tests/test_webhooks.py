@@ -14,6 +14,7 @@ from apps.github_integration.client import BOT_COMMENT_MARKER, GitHubError
 from apps.github_integration.models import GitHubAccount, WebhookDelivery
 from apps.jobs.models import Job, PRComment, PullRequest
 from apps.jobs.tasks import handle_github_event
+from apps.jobs.tests.test_harden import plans_with_daily_limits
 from apps.llm.models import LLMProvider
 from apps.repositories.models import Repository
 
@@ -658,7 +659,7 @@ class RetryPRCommentTests(TestCase):
 # Monthly quotas are under test, so the per-plan daily cap must not fire first.
 @override_settings(
     TOKEN_ENCRYPTION_KEY=FERNET_KEY,
-    PLAN_MAX_JOBS_PER_DAY={"FREE": 100, "PRO": 100, "TEAM": 100},
+    PLANS=plans_with_daily_limits(FREE=100, PRO=100, TEAM=100),
 )
 class RevisionQuotaTests(TestCase):
     def setUp(self):

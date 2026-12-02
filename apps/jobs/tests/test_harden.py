@@ -6,6 +6,7 @@ from io import StringIO
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import TestCase, override_settings
@@ -21,6 +22,14 @@ from apps.jobs.tests.test_jobs import IN_MEMORY_CHANNEL_LAYERS
 from apps.repositories.models import Repository
 
 FERNET_KEY = Fernet.generate_key().decode()
+
+
+def plans_with_daily_limits(**daily):
+    """settings.PLANS with the real monthly quotas and the given daily caps."""
+    plans = {plan: dict(limits) for plan, limits in settings.PLANS.items()}
+    for plan, cap in daily.items():
+        plans[plan]["max_jobs_per_day"] = cap
+    return plans
 
 User = get_user_model()
 

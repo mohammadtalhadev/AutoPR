@@ -85,7 +85,7 @@ class JobCreateTests(TestCase):
                 GitHubAccount, "get_access_token", return_value="fake-token"
             ),
             patch(
-                "apps.jobs.views.get_issue",
+                "apps.jobs.views.jobs.get_issue",
                 return_value={
                     "number": 42,
                     "title": "Login ignores ?next=",

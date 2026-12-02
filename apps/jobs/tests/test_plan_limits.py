@@ -9,14 +9,19 @@ from rest_framework.test import APIClient
 from apps.jobs.engine.agent.pipeline import JobPipeline
 from apps.jobs.models import Job
 from apps.jobs.tests.test_audit_features import _make_account, _make_provider
-from apps.jobs.tests.test_harden import _make_job, _make_repo, _make_user
+from apps.jobs.tests.test_harden import (
+    _make_job,
+    _make_repo,
+    _make_user,
+    plans_with_daily_limits,
+)
 from apps.jobs.tests.test_platform_llm import PLATFORM_SETTINGS
 from apps.llm.platform import get_platform_llm_config, get_platform_models
 
 PLAN_LIMITS = {"FREE": 5, "PRO": 20, "TEAM": 100}
 
 
-@override_settings(**PLATFORM_SETTINGS, PLAN_MAX_JOBS_PER_DAY=PLAN_LIMITS)
+@override_settings(**PLATFORM_SETTINGS, PLANS=plans_with_daily_limits(**PLAN_LIMITS))
 class PlanDailyLimitTests(TestCase):
     def setUp(self):
         cache.clear()
@@ -115,7 +120,7 @@ class PlatformModelChoiceTests(TestCase):
             "task_body": "Create helper.py with add(a, b).",
         }
         body.update(extra)
-        with patch("apps.jobs.views.run_job.delay"):
+        with patch("apps.jobs.views.jobs.run_job.delay"):
             return self.client.post("/api/jobs/", body, format="json")
 
     def test_allowlist_parsing_keeps_default_first_with_prices(self):
