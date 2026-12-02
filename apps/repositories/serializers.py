@@ -4,6 +4,10 @@ from .models import Repository
 
 
 class RepositorySerializer(serializers.ModelSerializer):
+    job_total = serializers.SerializerMethodField()
+    job_succeeded = serializers.SerializerMethodField()
+    job_finished = serializers.SerializerMethodField()
+
     class Meta:
         model = Repository
         fields = (
@@ -21,6 +25,9 @@ class RepositorySerializer(serializers.ModelSerializer):
             "docker_image",
             "webhook_id",
             "last_synced_at",
+            "job_total",
+            "job_succeeded",
+            "job_finished",
         )
         read_only_fields = (
             "id",
@@ -33,4 +40,16 @@ class RepositorySerializer(serializers.ModelSerializer):
             "default_branch",
             "webhook_id",
             "last_synced_at",
+            "job_total",
+            "job_succeeded",
+            "job_finished",
         )
+
+    def get_job_total(self, obj):
+        return int(getattr(obj, "job_total", 0) or 0)
+
+    def get_job_succeeded(self, obj):
+        return int(getattr(obj, "job_succeeded", 0) or 0)
+
+    def get_job_finished(self, obj):
+        return int(getattr(obj, "job_finished", 0) or 0)

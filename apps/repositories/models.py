@@ -34,6 +34,12 @@ class Repository(models.Model):
                 fields=["owner", "github_id"], name="unique_repo_per_owner"
             )
         ]
+        indexes = [
+            models.Index(
+                fields=["owner", "enabled", "full_name"],
+                name="repo_owner_enabled_name_idx",
+            ),
+        ]
         ordering = ["full_name"]
 
     def __str__(self):

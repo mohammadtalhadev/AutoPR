@@ -6,55 +6,17 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from github_integration.client import (
+from apps.github_integration.client import (
     GitHubError,
     create_repo_webhook,
     delete_repo_webhook,
     get_repo_file,
 )
-from github_integration.models import GitHubAccount
+from apps.github_integration.models import GitHubAccount
 
 from .models import Repository
 
 logger = logging.getLogger(__name__)
-
-DETECT_MARKERS = (
-    (
-        "package.json",
-        "node",
-        "node:22-slim",
-        "npm ci",
-        "npm test",
-    ),
-    (
-        "requirements.txt",
-        "python",
-        "python:3.12-slim",
-        "pip install -r requirements.txt",
-        "python -m pytest -q",
-    ),
-    (
-        "go.mod",
-        "go",
-        "golang:1.22",
-        "go mod download",
-        "go test ./...",
-    ),
-    (
-        "Cargo.toml",
-        "rust",
-        "rust:1.80-slim",
-        "cargo fetch",
-        "cargo test",
-    ),
-    (
-        "composer.json",
-        "php",
-        "php:8.3-cli",
-        "composer install",
-        "vendor/bin/phpunit",
-    ),
-)
 
 _SIMPLE_MARKERS = (
     ("go.mod", "go", "golang:1.22", "go mod download", "go test ./..."),

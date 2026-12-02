@@ -3,7 +3,6 @@ from django.contrib import admin
 from .models import Repository
 
 
-@admin.register(Repository)
 class RepositoryAdmin(admin.ModelAdmin):
     list_display = (
         "full_name",
@@ -16,3 +15,6 @@ class RepositoryAdmin(admin.ModelAdmin):
     list_filter = ("enabled", "private")
     list_select_related = ("owner",)
     search_fields = ("full_name", "owner__email")
+
+
+admin.site.register(Repository, RepositoryAdmin)

@@ -6,9 +6,9 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from github_integration.models import GitHubAccount
+from apps.github_integration.models import GitHubAccount
 
-from .models import Repository
+from apps.repositories.models import Repository
 
 User = get_user_model()
 
@@ -60,7 +60,7 @@ class RepositoryTests(TestCase):
         account.set_access_token("gho_testtoken")
         account.save()
 
-    @patch("repositories.views.list_repos")
+    @patch("apps.repositories.views.list_repos")
     def test_sync_mirrors_github_repos(self, mock_list):
         mock_list.return_value = REPOS_PAYLOAD
         response = self.client.post(reverse("repository-sync"))
@@ -72,7 +72,7 @@ class RepositoryTests(TestCase):
         self.assertFalse(repo.enabled)
         self.assertEqual(Repository.objects.get(github_id=22).language, "")
 
-    @patch("repositories.views.list_repos")
+    @patch("apps.repositories.views.list_repos")
     def test_sync_removes_repos_gone_from_github(self, mock_list):
         Repository.objects.create(
             owner=self.user,
@@ -90,7 +90,7 @@ class RepositoryTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("not connected", response.data["detail"])
 
-    @patch("repositories.views.list_issues")
+    @patch("apps.repositories.views.list_issues")
     def test_issues_returns_shaped_open_issues(self, mock_list):
         mock_list.return_value = ISSUES_PAYLOAD
         repo = Repository.objects.create(
@@ -169,7 +169,7 @@ class ClearCacheTests(TestCase):
             baseline_key="key123", baseline_output="1 passed",
         )
 
-    @patch("repositories.views.clear_repo_cache")
+    @patch("apps.repositories.views.clear_repo_cache")
     def test_clear_cache_returns_service_result(self, mock_clear):
         mock_clear.return_value = {
             "images_removed": ["autopr-setup-repo-1-abcdef0123456789:latest"],
@@ -217,7 +217,7 @@ class WebhookInstallTests(TestCase):
             name="shop-api", enabled=False, default_branch="main",
         )
 
-    @patch("repositories.views.create_repo_webhook")
+    @patch("apps.repositories.views.create_repo_webhook")
     def test_enabling_installs_webhook_and_stores_id(self, mock_create):
         mock_create.return_value = {"id": 123}
         response = self.client.patch(
@@ -232,9 +232,9 @@ class WebhookInstallTests(TestCase):
         self.repo.refresh_from_db()
         self.assertEqual(self.repo.webhook_id, 123)
 
-    @patch("repositories.views.create_repo_webhook")
+    @patch("apps.repositories.views.create_repo_webhook")
     def test_webhook_failure_does_not_fail_patch(self, mock_create):
-        from github_integration.client import GitHubError
+        from apps.github_integration.client import GitHubError
 
         mock_create.side_effect = GitHubError("GitHub answered 422", status=422)
         response = self.client.patch(
@@ -247,7 +247,7 @@ class WebhookInstallTests(TestCase):
         self.assertTrue(self.repo.enabled)
         self.assertIsNone(self.repo.webhook_id)
 
-    @patch("repositories.views.create_repo_webhook")
+    @patch("apps.repositories.views.create_repo_webhook")
     def test_no_install_when_already_enabled(self, mock_create):
         self.repo.enabled = True
         self.repo.save()
@@ -259,7 +259,7 @@ class WebhookInstallTests(TestCase):
         self.assertEqual(response.status_code, 200)
         mock_create.assert_not_called()
 
-    @patch("repositories.views.create_repo_webhook")
+    @patch("apps.repositories.views.create_repo_webhook")
     def test_no_install_when_webhook_already_exists(self, mock_create):
         self.repo.webhook_id = 55
         self.repo.save()
@@ -273,7 +273,7 @@ class WebhookInstallTests(TestCase):
         self.repo.refresh_from_db()
         self.assertEqual(self.repo.webhook_id, 55)
 
-    @patch("repositories.views.create_repo_webhook")
+    @patch("apps.repositories.views.create_repo_webhook")
     def test_no_install_when_disabling(self, mock_create):
         self.repo.enabled = True
         self.repo.save()
@@ -285,7 +285,7 @@ class WebhookInstallTests(TestCase):
         self.assertEqual(response.status_code, 200)
         mock_create.assert_not_called()
 
-    @patch("repositories.views.create_repo_webhook")
+    @patch("apps.repositories.views.create_repo_webhook")
     @override_settings(GITHUB_WEBHOOK_SECRET="")
     def test_no_install_without_secret(self, mock_create):
         response = self.client.patch(
@@ -340,8 +340,8 @@ class RepositoryAutoDetectTests(TestCase):
             return entries
 
         with (
-            patch("repositories.views.get_repo_file", side_effect=fake_get),
-            patch("repositories.views.list_repo_contents", side_effect=fake_list),
+            patch("apps.repositories.views.get_repo_file", side_effect=fake_get),
+            patch("apps.repositories.views.list_repo_contents", side_effect=fake_list),
         ):
             return self.client.get(
                 reverse("repository-detect-config", args=[self.repo.id])
