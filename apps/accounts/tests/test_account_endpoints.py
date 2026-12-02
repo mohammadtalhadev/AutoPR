@@ -10,12 +10,12 @@ from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from github_integration.models import GitHubAccount
-from jobs.models import Job
-from repositories.models import Repository
+from apps.github_integration.models import GitHubAccount
+from apps.jobs.models import Job
+from apps.repositories.models import Repository
 
-from .models import ContactMessage
-from .tokens import (
+from apps.accounts.models import ContactMessage
+from apps.accounts.tokens import (
     email_verification_token_generator,
     encode_uid,
     reset_token_for,
@@ -324,6 +324,12 @@ class MeUpdateTests(TestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.first_name, "Talha")
 
+    def test_patch_empty_first_name_rejected(self):
+        response = self.client.patch(
+            "/api/auth/me/", {"first_name": ""}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+
     def test_patch_blank_last_name_ok(self):
         response = self.client.patch(
             "/api/auth/me/", {"last_name": ""}, format="json"
@@ -337,6 +343,18 @@ class MeUpdateTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.user.refresh_from_db()
         self.assertEqual(self.user.email, "u@example.com")
+
+    def test_me_returns_plan_and_keeps_it_read_only(self):
+        me = self.client.get("/api/auth/me/")
+        self.assertEqual(me.status_code, 200)
+        self.assertEqual(me.data["plan"], "FREE")
+
+        patch_res = self.client.patch(
+            "/api/auth/me/", {"plan": "TEAM"}, format="json"
+        )
+        self.assertEqual(patch_res.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.plan, "FREE")
 
 
 @override_settings(TOKEN_ENCRYPTION_KEY=TEST_KEY)
@@ -360,8 +378,8 @@ class DeleteAccountTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertTrue(User.objects.filter(pk=self.user.pk).exists())
 
-    @patch("github_integration.views.revoke_oauth_token")
-    @patch("github_integration.views.delete_repo_webhook")
+    @patch("apps.github_integration.views.revoke_oauth_token")
+    @patch("apps.github_integration.views.delete_repo_webhook")
     def test_correct_password_deletes_everything(
         self, mock_delete_hook, mock_revoke
     ):

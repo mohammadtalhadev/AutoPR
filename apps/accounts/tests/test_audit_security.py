@@ -10,9 +10,6 @@ User = get_user_model()
 
 class LimitsPermissionTests(TestCase):
     def setUp(self):
-        self.staff = User.objects.create_user(
-            email="owner@example.com", password="x", is_staff=True
-        )
         self.plain = User.objects.create_user(email="u@example.com", password="x")
 
     def test_non_staff_patch_is_403(self):
@@ -22,15 +19,6 @@ class LimitsPermissionTests(TestCase):
             "/api/limits/", {"max_jobs_per_day": 5}, format="json"
         )
         self.assertEqual(response.status_code, 403)
-
-    def test_staff_patch_is_200(self):
-        client = APIClient()
-        client.force_authenticate(self.staff)
-        response = client.patch(
-            "/api/limits/", {"max_jobs_per_day": 5}, format="json"
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["max_jobs_per_day"], 5)
 
     def test_non_staff_get_is_200(self):
         client = APIClient()

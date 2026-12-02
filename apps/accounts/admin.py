@@ -4,7 +4,6 @@ from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
 from .models import ContactMessage, User
 
 
-@admin.register(User)
 class UserAdmin(BaseUserAdmin):
     fieldsets = (
         (None, {"fields": ("email", "password")}),
@@ -52,9 +51,12 @@ class UserAdmin(BaseUserAdmin):
     ordering = ("email",)
 
 
-@admin.register(ContactMessage)
 class ContactMessageAdmin(admin.ModelAdmin):
     list_display = ("email", "name", "topic", "created_at")
     list_filter = ("topic", "created_at")
     search_fields = ("email", "name", "message")
     readonly_fields = ("created_at",)
+
+
+admin.site.register(User, UserAdmin)
+admin.site.register(ContactMessage, ContactMessageAdmin)

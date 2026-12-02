@@ -1,4 +1,4 @@
-import accounts.models
+import apps.accounts.models
 import django.utils.timezone
 from django.db import migrations, models
 
@@ -34,7 +34,7 @@ class Migration(migrations.Migration):
                 'abstract': False,
             },
             managers=[
-                ('objects', accounts.models.UserManager()),
+                ('objects', apps.accounts.models.UserManager()),
             ],
         ),
     ]
