@@ -4,7 +4,7 @@ import {
   formatDuration,
   formatUsd,
   parseDiffStats,
-} from "./format";
+} from "@/utils/format";
 
 describe("format helpers", () => {
   it("formats sub-dollar amounts to four decimals and larger amounts to two", () => {

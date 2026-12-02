@@ -1,4 +1,4 @@
-import type { JobStatus, PullRequestState } from "../api";
+import type { JobStatus, PullRequestState } from "@/api";
 
 export function formatUsd(raw: string | number | undefined | null): {
   whole: string;
