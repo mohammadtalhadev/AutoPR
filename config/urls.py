@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.contrib.staticfiles.urls import staticfiles_urlpatterns
 from django.urls import include, path, re_path
 
 from config.frontend import frontend_asset, frontend_spa
@@ -22,3 +23,6 @@ urlpatterns = [
         name="frontend_spa",
     ),
 ]
+
+# Daphne does not serve /static/ (admin CSS/JS). This adds it only when DEBUG is True.
+urlpatterns += staticfiles_urlpatterns()
