@@ -3,7 +3,6 @@ from django.contrib import admin
 from .models import GitHubAccount, WebhookDelivery
 
 
-@admin.register(GitHubAccount)
 class GitHubAccountAdmin(admin.ModelAdmin):
     list_display = ("user", "login", "github_id", "scopes", "updated_at")
     list_select_related = ("user",)
@@ -11,8 +10,11 @@ class GitHubAccountAdmin(admin.ModelAdmin):
     exclude = ("access_token",)
 
 
-@admin.register(WebhookDelivery)
 class WebhookDeliveryAdmin(admin.ModelAdmin):
     list_display = ("delivery_id", "event", "processed", "created_at")
     list_filter = ("event", "processed")
     search_fields = ("delivery_id",)
+
+
+admin.site.register(GitHubAccount, GitHubAccountAdmin)
+admin.site.register(WebhookDelivery, WebhookDeliveryAdmin)

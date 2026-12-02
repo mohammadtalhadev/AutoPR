@@ -31,6 +31,9 @@ class GitHubAccount(models.Model):
 class WebhookDelivery(models.Model):
     delivery_id = models.CharField(max_length=255, unique=True)
     event = models.CharField(max_length=100)
+    repository_full_name = models.CharField(
+        max_length=255, blank=True, default="", db_index=True
+    )
     payload = models.JSONField(default=dict)
     processed = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -42,7 +45,20 @@ class WebhookDelivery(models.Model):
                 fields=["-created_at"],
                 name="webhook_created_desc_idx",
             ),
+            models.Index(
+                fields=["repository_full_name", "-created_at"],
+                name="webhook_repo_created_idx",
+            ),
         ]
+
+    def save(self, *args, **kwargs):
+        if not self.repository_full_name and isinstance(self.payload, dict):
+            repo = self.payload.get("repository")
+            if isinstance(repo, dict):
+                full_name = repo.get("full_name")
+                if isinstance(full_name, str):
+                    self.repository_full_name = full_name[:255]
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.event} {self.delivery_id}"

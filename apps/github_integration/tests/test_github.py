@@ -8,7 +8,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from .client import (
+from apps.github_integration.client import (
     GitHubError,
     create_repo_webhook,
     delete_repo_webhook,
@@ -20,10 +20,10 @@ from .client import (
     post_pr_comment,
     revoke_oauth_token,
 )
-from .models import GitHubAccount, WebhookDelivery
-from .views import GitHubConnectionView
-from jobs.models import Job, JobEvent
-from repositories.models import Repository
+from apps.github_integration.models import GitHubAccount, WebhookDelivery
+from apps.github_integration.services import cancel_user_jobs
+from apps.jobs.models import Job, JobEvent
+from apps.repositories.models import Repository
 
 User = get_user_model()
 
@@ -64,8 +64,8 @@ class GitHubOAuthTests(TestCase):
         response = self.client.get(reverse("github_connect"))
         self.assertEqual(response.status_code, 401)
 
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_callback_happy_path_saves_encrypted_token(
         self, mock_exchange, mock_get_user
     ):
@@ -102,8 +102,8 @@ class GitHubOAuthTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("reason=denied", response["Location"])
 
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_callback_state_is_one_time_use(self, mock_exchange, mock_get_user):
         mock_exchange.return_value = ("gho_testtoken", "repo")
         mock_get_user.return_value = {
@@ -118,8 +118,8 @@ class GitHubOAuthTests(TestCase):
         second = self.client.get(reverse("github_callback"), params)
         self.assertIn("github=error", second["Location"])
 
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_callback_when_github_account_belongs_to_another_user(
         self, mock_exchange, mock_get_user
     ):
@@ -144,8 +144,8 @@ class GitHubOAuthTests(TestCase):
         self.assertEqual(GitHubAccount.objects.count(), 1)
         self.assertEqual(GitHubAccount.objects.get().user, other)
 
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_callback_race_still_redirects_with_already_connected(
         self, mock_exchange, mock_get_user
     ):
@@ -168,8 +168,8 @@ class GitHubOAuthTests(TestCase):
         self.assertIn("reason=already_connected", response["Location"])
         self.assertFalse(GitHubAccount.objects.exists())
 
-    @patch("github_integration.views.revoke_oauth_token")
-    @patch("github_integration.views.delete_repo_webhook")
+    @patch("apps.github_integration.views.revoke_oauth_token")
+    @patch("apps.github_integration.views.delete_repo_webhook")
     def test_disconnect_forgets_the_token(self, mock_delete_hook, mock_revoke):
         account = GitHubAccount(user=self.user, github_id=1, login="talhadev")
         account.set_access_token("gho_testtoken")
@@ -200,7 +200,7 @@ class GitHubOAuthTests(TestCase):
             task_title="Running", task_body="b", base_branch="main",
             status=Job.Status.RUNNING,
         )
-        GitHubConnectionView._cancel_jobs(self.user)
+        cancel_user_jobs(self.user)
         queued.refresh_from_db()
         self.assertEqual(queued.status, Job.Status.CANCELLED)
         self.assertIsNotNone(queued.finished_at)
@@ -212,8 +212,8 @@ class GitHubOAuthTests(TestCase):
         self.assertEqual(running.status, Job.Status.RUNNING)
         self.assertTrue(running.cancel_requested)
 
-    @patch("github_integration.views.revoke_oauth_token")
-    @patch("github_integration.views.delete_repo_webhook")
+    @patch("apps.github_integration.views.revoke_oauth_token")
+    @patch("apps.github_integration.views.delete_repo_webhook")
     def test_disconnect_deletes_webhooks_revokes_and_removes_rows(
         self, mock_delete_hook, mock_revoke
     ):
@@ -244,7 +244,7 @@ class GitHubOAuthTests(TestCase):
 
 
 class GitHubClientTests(TestCase):
-    @patch("github_integration.client._request")
+    @patch("apps.github_integration.client._request")
     def test_list_issues_filters_out_pull_requests(self, mock_request):
         mock_request.return_value.json.return_value = [
             {"number": 1, "title": "A real issue"},
@@ -259,7 +259,7 @@ class GitHubClientTests(TestCase):
         issues = list_issues("token", "acme/shop-api")
         self.assertEqual([issue["number"] for issue in issues], [1])
 
-    @patch("github_integration.client._request")
+    @patch("apps.github_integration.client._request")
     def test_list_repos_follows_pagination(self, mock_request):
         first = Mock()
         first.json.return_value = [{"id": 1}]
@@ -272,7 +272,7 @@ class GitHubClientTests(TestCase):
         self.assertEqual([repo["id"] for repo in repos], [1, 2])
         self.assertEqual(mock_request.call_count, 2)
 
-    @patch("github_integration.client._request")
+    @patch("apps.github_integration.client._request")
     def test_delete_webhook_ignores_404(self, mock_request):
         mock_request.side_effect = GitHubError("not found", status=404)
         self.assertIsNone(delete_repo_webhook("token", "acme/x", 7))
@@ -280,13 +280,13 @@ class GitHubClientTests(TestCase):
             "DELETE", "https://api.github.com/repos/acme/x/hooks/7", "token"
         )
 
-    @patch("github_integration.client._request")
+    @patch("apps.github_integration.client._request")
     def test_delete_webhook_raises_other_errors(self, mock_request):
         mock_request.side_effect = GitHubError("boom", status=500)
         with self.assertRaises(GitHubError):
             delete_repo_webhook("token", "acme/x", 7)
 
-    @patch("github_integration.client.requests")
+    @patch("apps.github_integration.client.requests")
     def test_revoke_oauth_token_posts_basic_auth(self, mock_requests):
         response = Mock()
         response.status_code = 204
@@ -312,7 +312,7 @@ class GitHubWebhookClientTests(TestCase):
         response.links = {}
         return response
 
-    @patch("github_integration.client._request")
+    @patch("apps.github_integration.client._request")
     def test_create_repo_webhook_posts_hook(self, mock_request):
         mock_request.return_value = self._response({"id": 99})
         hook = create_repo_webhook(
@@ -344,7 +344,7 @@ class GitHubWebhookClientTests(TestCase):
         )
         self.assertEqual(args[2], "tok")
 
-    @patch("github_integration.client._request")
+    @patch("apps.github_integration.client._request")
     def test_post_pr_comment_posts_to_issue_comments(self, mock_request):
         mock_request.return_value = self._response({"id": 7, "body": "Done."})
         comment = post_pr_comment("tok", "me/repo", 57, "Done.")
@@ -357,7 +357,7 @@ class GitHubWebhookClientTests(TestCase):
         )
         self.assertEqual(kwargs["json"], {"body": "Done."})
 
-    @patch("github_integration.client._request")
+    @patch("apps.github_integration.client._request")
     def test_get_collaborator_permission_returns_permission(self, mock_request):
         mock_request.return_value = self._response(
             {"permission": "write", "user": {"login": "alice"}}
@@ -373,7 +373,7 @@ class GitHubWebhookClientTests(TestCase):
             "https://api.github.com/repos/me/repo/collaborators/alice/permission",
         )
 
-    @patch("github_integration.client._request")
+    @patch("apps.github_integration.client._request")
     def test_list_repo_contents_returns_entries_and_handles_empty_repo(
         self, mock_request
     ):
@@ -441,9 +441,9 @@ class GitHubSignupLoginTests(TestCase):
         )
         self.assertEqual(pick_verified_email(emails), "main@example.com")
 
-    @patch("github_integration.views.get_user_emails")
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user_emails")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_signup_with_github_creates_user_and_exchanges_for_jwt(
         self, mock_exchange, mock_get_user, mock_emails
     ):
@@ -505,9 +505,9 @@ class GitHubSignupLoginTests(TestCase):
         self.assertFalse(user.has_usable_password())
         self.assertEqual(user.github_account.get_access_token(), "gho_signup_tok")
 
-    @patch("github_integration.views.get_user_emails")
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user_emails")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_returning_github_user_logs_in_without_duplicate_user(
         self, mock_exchange, mock_get_user, mock_emails
     ):
@@ -536,9 +536,9 @@ class GitHubSignupLoginTests(TestCase):
         self.assertEqual(account.login, "newlogin")
         self.assertEqual(account.get_access_token(), "new-tok")
 
-    @patch("github_integration.views.get_user_emails")
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user_emails")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_unverified_github_email_is_rejected(
         self, mock_exchange, mock_get_user, mock_emails
     ):
@@ -558,9 +558,9 @@ class GitHubSignupLoginTests(TestCase):
         )
         self.assertEqual(User.objects.count(), 0)
 
-    @patch("github_integration.views.get_user_emails")
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user_emails")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_blocks_takeover_of_unverified_local_password_account(
         self, mock_exchange, mock_get_user, mock_emails
     ):
@@ -585,9 +585,9 @@ class GitHubSignupLoginTests(TestCase):
         )
         self.assertEqual(GitHubAccount.objects.count(), 0)
 
-    @patch("github_integration.views.get_user_emails")
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user_emails")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_links_existing_verified_local_account(
         self, mock_exchange, mock_get_user, mock_emails
     ):
@@ -642,9 +642,9 @@ class GitHubMultiOriginOAuthTests(TestCase):
     def tearDown(self):
         cache.clear()
 
-    @patch("github_integration.views.get_user_emails")
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user_emails")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_local_origin_signup_uses_local_callback_and_redirect(
         self, mock_exchange, mock_get_user, mock_emails
     ):
@@ -679,9 +679,9 @@ class GitHubMultiOriginOAuthTests(TestCase):
             callback["Location"].startswith("http://127.0.0.1:8000/signup?github_code=")
         )
 
-    @patch("github_integration.views.get_user_emails")
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user_emails")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_ngrok_origin_signup_uses_https_ngrok_callback_and_redirect(
         self, mock_exchange, mock_get_user, mock_emails
     ):
@@ -720,9 +720,9 @@ class GitHubMultiOriginOAuthTests(TestCase):
             callback["Location"].startswith(f"https://{ngrok_host}/signup?github_code=")
         )
 
-    @patch("github_integration.views.get_user_emails")
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user_emails")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_vite_origin_returns_to_vite_after_backend_callback(
         self, mock_exchange, mock_get_user, mock_emails
     ):
@@ -769,8 +769,8 @@ class GitHubMultiOriginOAuthTests(TestCase):
             "http://127.0.0.1:8000/signup?github=error&reason=denied",
         )
 
-    @patch("github_integration.views.get_user")
-    @patch("github_integration.views.exchange_code_for_token")
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
     def test_connect_flow_preserves_ngrok_origin(
         self, mock_exchange, mock_get_user
     ):

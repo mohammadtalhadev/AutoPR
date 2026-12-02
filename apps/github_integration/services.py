@@ -1,8 +1,8 @@
 from django.db import transaction
 from django.utils import timezone
 
-from jobs.events import EventLog
-from jobs.models import Job
+from apps.jobs.events import EventLog
+from apps.jobs.models import Job
 
 from .client import GitHubError, delete_repo_webhook, revoke_oauth_token
 from .models import GitHubAccount

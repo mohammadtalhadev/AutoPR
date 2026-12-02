@@ -4,7 +4,7 @@ from django.core import checks
 
 class GithubIntegrationConfig(AppConfig):
     default_auto_field = "django.db.models.BigAutoField"
-    name = "github_integration"
+    name = "apps.github_integration"
 
     def ready(self):
         from .checks import check_token_encryption_key
