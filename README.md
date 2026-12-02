@@ -34,6 +34,8 @@ AutoPR/
 │   ├── accounts/             # Custom email User model, JWT auth, password reset, email verification
 │   ├── github_integration/   # GitHub OAuth flow, Fernet crypto helpers, GitHub API client & webhooks
 │   ├── jobs/                 # Job, PullRequest, PRComment, LLMCall, WorkspaceSettings models & tasks
+│   │   ├── views/            # API views split by area: jobs, prs, overview, usage, health, limits
+│   │   ├── limits.py         # effective_limits(user): plan limits and safety overrides in one place
 │   │   └── engine/           # Job runtime, not a Django app
 │   │       ├── agent/        # Edit parsing, prompts, file selection, PR publishing pipeline
 │   │       ├── git_ops/      # Temporary git workspace manager and authenticated push operations
@@ -50,7 +52,11 @@ AutoPR/
 
 Each Django app follows the same layout: `models.py`, `serializers.py`, `views.py`,
 `urls.py` (mounted under `/api/` by `config/urls.py`), `services.py` for business
-logic, `admin.py`, `migrations/` and a `tests/` package.
+logic, `admin.py`, `migrations/` and a `tests/` package. `jobs` is larger, so its
+views are a `views/` package instead of one file.
+
+Plan limits live in `PLANS` in `config/settings.py`. The frontend shows the same
+numbers and the plan prices from `frontend/src/utils/plans.ts`; change both together.
 
 ## Quick Start (Local Development)
 
