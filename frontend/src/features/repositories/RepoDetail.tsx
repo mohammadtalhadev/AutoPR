@@ -11,6 +11,7 @@ import {
   updateRepo,
 } from "@/api";
 import type { Issue, Repository } from "@/api";
+import { useAppStore } from "@/app/store";
 import type { LanguagePreset } from "@/features/repositories/languagePresets";
 import LanguagePresetField from "@/features/repositories/LanguagePresetField";
 import { scrollToElement } from "@/utils/smoothScroll";
@@ -25,14 +26,12 @@ import {
 interface RepoDetailProps {
   callApi: <T>(fn: (token: string) => Promise<T>) => Promise<T>;
   onRepoUpdated: (repo: Repository) => void;
-  onLaunchIssueJob: (repoId: number, issueNumber: number) => void;
 }
 
-export default function RepoDetail({
-  callApi,
-  onRepoUpdated,
-  onLaunchIssueJob,
-}: RepoDetailProps) {
+export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) {
+  const openNewJobModal = useAppStore((s) => s.openNewJobModal);
+  const onLaunchIssueJob = (repoId: number, issueNumber: number) =>
+    openNewJobModal({ repoId, issueNumber, sourceMode: "issue" });
   const { repoId: rawRepoId } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();

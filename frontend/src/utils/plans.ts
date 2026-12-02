@@ -5,23 +5,25 @@ export interface PlanMetadata {
   name: string;
   price: string;
   period: string;
-  quotaLabel: string;
+  /** null means no monthly cap. */
   monthlyLimit: number | null;
+  maxJobsPerDay: number;
   badgeClass: string;
+  quotaLabel: string;
+  allowance: string;
   highlights: string[];
 }
 
-export const PLAN_CATALOG: PlanMetadata[] = [
+// Keep monthlyLimit and maxJobsPerDay in sync with PLANS in config/settings.py.
+const PLAN_DEFINITIONS = [
   {
     id: "FREE",
     name: "Free",
     price: "$0",
-    period: "/ month",
-    quotaLabel: "10 jobs / month",
     monthlyLimit: 10,
+    maxJobsPerDay: 5,
     badgeClass: "badge-neutral",
-    highlights: [
-      "10 jobs per UTC month, up to 5 per day",
+    features: [
       "Bring your own OpenAI-compatible key",
       "Docker sandbox & live WebSocket logs",
     ],
@@ -30,12 +32,10 @@ export const PLAN_CATALOG: PlanMetadata[] = [
     id: "PRO",
     name: "Pro",
     price: "$19",
-    period: "/ month",
-    quotaLabel: "100 jobs / month",
     monthlyLimit: 100,
+    maxJobsPerDay: 20,
     badgeClass: "badge-mint",
-    highlights: [
-      "100 jobs per UTC month, up to 20 per day",
+    features: [
       "Unlimited connected repos & providers",
       "Automated @autopr PR comment revisions",
     ],
@@ -44,17 +44,32 @@ export const PLAN_CATALOG: PlanMetadata[] = [
     id: "TEAM",
     name: "Team",
     price: "$79",
-    period: "/ month",
-    quotaLabel: "Unlimited jobs",
     monthlyLimit: null,
+    maxJobsPerDay: 100,
     badgeClass: "badge-mint",
-    highlights: [
-      "No monthly cap (fair use: 100 jobs per day)",
+    features: [
       "Shared workspace safety policies",
       "Self-hosted Ollama & custom HTTPS endpoints",
     ],
   },
-];
+] as const;
+
+export const PLAN_CATALOG: PlanMetadata[] = PLAN_DEFINITIONS.map(
+  ({ features, ...plan }) => {
+    const allowance =
+      plan.monthlyLimit === null
+        ? `No monthly cap (fair use: up to ${plan.maxJobsPerDay} jobs per day)`
+        : `${plan.monthlyLimit} jobs per UTC month, up to ${plan.maxJobsPerDay} per day`;
+    return {
+      ...plan,
+      period: "/ month",
+      quotaLabel:
+        plan.monthlyLimit === null ? "Unlimited jobs" : `${plan.monthlyLimit} jobs / month`,
+      allowance,
+      highlights: [allowance, ...features],
+    };
+  },
+);
 
 export function normalizePlanId(raw: string | undefined | null): PlanId {
   const upper = (raw ?? "").toUpperCase();
@@ -65,4 +80,16 @@ export function normalizePlanId(raw: string | undefined | null): PlanId {
 export function getPlanMeta(raw: string | undefined | null): PlanMetadata {
   const id = normalizePlanId(raw);
   return PLAN_CATALOG.find((p) => p.id === id) ?? PLAN_CATALOG[0];
+}
+
+/** e.g. "Pro ($19/mo)". */
+export function planPriceLabel(raw: string | undefined | null): string {
+  const plan = getPlanMeta(raw);
+  return `${plan.name} (${plan.price}/mo)`;
+}
+
+/** e.g. "100 jobs/mo" or "unlimited jobs". */
+export function shortQuota(raw: string | undefined | null): string {
+  const { monthlyLimit } = getPlanMeta(raw);
+  return monthlyLimit === null ? "unlimited jobs" : `${monthlyLimit} jobs/mo`;
 }

@@ -12,7 +12,7 @@ describe("Contact", () => {
 
     render(
       <MemoryRouter initialEntries={["/contact?plan=pro"]}>
-        <Contact theme="light" onToggleTheme={() => {}} isLoggedIn={false} />
+        <Contact />
       </MemoryRouter>,
     );
 
@@ -45,7 +45,7 @@ describe("Contact", () => {
 
     render(
       <MemoryRouter>
-        <Contact theme="light" onToggleTheme={() => {}} isLoggedIn={false} />
+        <Contact />
       </MemoryRouter>,
     );
 

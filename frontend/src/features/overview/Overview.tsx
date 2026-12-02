@@ -7,6 +7,7 @@ import type {
   UsageResponse,
   WorkspaceLimitsResponse,
 } from "@/api";
+import { useAppStore } from "@/app/store";
 import { ArrowUpRightIcon } from "@/components/ui/Icons";
 import {
   formatCompactNumber,
@@ -24,7 +25,6 @@ interface OverviewProps {
   usage: UsageResponse | null;
   limits: WorkspaceLimitsResponse | null;
   loading: boolean;
-  onOpenNewJob: () => void;
 }
 
 interface HealthTone {
@@ -52,8 +52,9 @@ export default function Overview({
   usage,
   limits,
   loading,
-  onOpenNewJob,
 }: OverviewProps) {
+  const openNewJobModal = useAppStore((s) => s.openNewJobModal);
+  const onOpenNewJob = () => openNewJobModal();
   const navigate = useNavigate();
   const [hoveredBarIdx, setHoveredBarIdx] = useState<number | null>(null);
 

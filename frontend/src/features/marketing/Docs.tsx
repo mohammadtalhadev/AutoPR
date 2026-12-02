@@ -1,12 +1,7 @@
 import { Link } from "react-router-dom";
+import { useIsLoggedIn } from "@/app/store";
 import PublicLayout from "@/components/layout/PublicLayout";
 import { ArrowRightIcon, CheckIcon, ShieldIcon, TerminalIcon } from "@/components/ui/Icons";
-
-interface DocsProps {
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  isLoggedIn: boolean;
-}
 
 const STAGES = [
   { name: "1. CLONING", desc: "Checks out the repository base branch into a clean workspace." },
@@ -18,17 +13,10 @@ const STAGES = [
   { name: "7. PUBLISHING", desc: "Pushes the branch and opens or updates the GitHub Pull Request." },
 ];
 
-export default function Docs({
-  theme,
-  onToggleTheme,
-  isLoggedIn,
-}: DocsProps) {
+export default function Docs() {
+  const isLoggedIn = useIsLoggedIn();
   return (
-    <PublicLayout
-      theme={theme}
-      onToggleTheme={onToggleTheme}
-      isLoggedIn={isLoggedIn}
-    >
+    <PublicLayout>
       <section className="py-16 sm:py-20">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           <aside className="lg:col-span-3 lg:sticky lg:top-24 bento-card p-5">

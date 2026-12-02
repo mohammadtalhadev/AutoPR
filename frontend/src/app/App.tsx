@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef } from "react";
+import type { ReactNode } from "react";
 import {
   Navigate,
   Route,
@@ -65,6 +66,21 @@ const Usage = lazy(() => import("@/features/usage/Usage"));
 const VerifyEmail = lazy(() => import("@/features/auth/VerifyEmail"));
 const WebhookDeliveries = lazy(() => import("@/features/webhooks/WebhookDeliveries"));
 
+// Pages that render the same whether or not someone is signed in.
+const PUBLIC_PAGES: Record<string, ReactNode> = {
+  "/forgot-password": <ForgotPassword />,
+  "/reset-password": <ResetPassword />,
+  "/verify-email": <VerifyEmail />,
+  "/home": <Landing />,
+  "/pricing": <Pricing />,
+  "/docs": <Docs />,
+  "/about": <About />,
+  "/contact": <Contact />,
+  "/privacy": <LegalPages kind="privacy" />,
+  "/terms": <LegalPages kind="terms" />,
+  "/security": <LegalPages kind="security" />,
+};
+
 const CONSOLE_PREFIXES = [
   "/overview",
   "/jobs",
@@ -123,16 +139,14 @@ export default function App() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const theme = useAppStore((s) => s.theme);
-  const toggleTheme = useAppStore((s) => s.toggleTheme);
-  const setTheme = useAppStore((s) => s.setTheme);
   const user = useAppStore((s) => s.user);
   const setUser = useAppStore((s) => s.setUser);
+  const refreshUser = useAppStore((s) => s.refreshUser);
   const checkingSession = useAppStore((s) => s.checkingSession);
   const setCheckingSession = useAppStore((s) => s.setCheckingSession);
   const notice = useAppStore((s) => s.notice);
   const setNotice = useAppStore((s) => s.setNotice);
   const onboardingDismissed = useAppStore((s) => s.onboardingDismissed);
-  const setOnboardingDismissed = useAppStore((s) => s.setOnboardingDismissed);
   const newJobOpen = useAppStore((s) => s.newJobOpen);
   const newJobPrefill = useAppStore((s) => s.newJobPrefill);
   const openNewJobModal = useAppStore((s) => s.openNewJobModal);
@@ -261,22 +275,8 @@ export default function App() {
       },
       { replace: true },
     );
-    const tokens = loadTokens();
-    if (tokens) {
-      fetchMe(tokens.access)
-        .then(setUser)
-        .catch(() => undefined);
-    }
-  }, [user, searchParams, setSearchParams, setNotice, setUser]);
-
-  const refreshUser = useCallback(async () => {
-    const tokens = loadTokens();
-    if (!tokens) return;
-    try {
-      setUser(await fetchMe(tokens.access));
-    } catch {
-    }
-  }, [setUser]);
+    void refreshUser();
+  }, [user, searchParams, setSearchParams, setNotice, refreshUser]);
 
   useEffect(() => {
     if (!user?.github_connected || searchParams.get("new") !== "1") return;
@@ -352,191 +352,29 @@ export default function App() {
     <div className="min-h-[100dvh] bg-[var(--bg-canvas)]" aria-busy="true" />
   );
 
-  if (location.pathname === "/forgot-password") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <ForgotPassword theme={theme} onToggleTheme={toggleTheme} />
-      </Suspense>
-    );
-  }
-
-  if (location.pathname === "/reset-password") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <ResetPassword theme={theme} onToggleTheme={toggleTheme} />
-      </Suspense>
-    );
-  }
-
-  if (location.pathname === "/verify-email") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <VerifyEmail
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isLoggedIn={Boolean(user)}
-          onVerified={refreshUser}
-        />
-      </Suspense>
-    );
-  }
-
-  if (location.pathname === "/home") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <Landing
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isLoggedIn={Boolean(user)}
-        />
-      </Suspense>
-    );
-  }
-
-  if (location.pathname === "/pricing") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <Pricing
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isLoggedIn={Boolean(user)}
-        />
-      </Suspense>
-    );
-  }
-
-  if (location.pathname === "/docs") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <Docs
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isLoggedIn={Boolean(user)}
-        />
-      </Suspense>
-    );
-  }
-
-  if (location.pathname === "/about") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <About
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isLoggedIn={Boolean(user)}
-        />
-      </Suspense>
-    );
-  }
-
-  if (location.pathname === "/contact") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <Contact
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isLoggedIn={Boolean(user)}
-        />
-      </Suspense>
-    );
-  }
-
-  if (location.pathname === "/privacy") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <LegalPages
-          kind="privacy"
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isLoggedIn={Boolean(user)}
-        />
-      </Suspense>
-    );
-  }
-
-  if (location.pathname === "/terms") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <LegalPages
-          kind="terms"
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isLoggedIn={Boolean(user)}
-        />
-      </Suspense>
-    );
-  }
-
-  if (location.pathname === "/security") {
-    return (
-      <Suspense fallback={publicFallback}>
-        <LegalPages
-          kind="security"
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          isLoggedIn={Boolean(user)}
-        />
-      </Suspense>
-    );
+  const publicPage = PUBLIC_PAGES[location.pathname];
+  if (publicPage) {
+    return <Suspense fallback={publicFallback}>{publicPage}</Suspense>;
   }
 
   if (checkingSession) {
-    return (
-      <AppShellSkeleton
-        pathname={location.pathname}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-      />
-    );
+    return <AppShellSkeleton pathname={location.pathname} />;
   }
 
   if (!user) {
     return (
       <Suspense fallback={publicFallback}>
         <Routes>
-          <Route
-            path="/"
-            element={
-              <Landing
-                theme={theme}
-                onToggleTheme={toggleTheme}
-                isLoggedIn={false}
-              />
-            }
-          />
-          <Route
-            path="/login"
-            element={
-              <AuthScreen
-                theme={theme}
-                onToggleTheme={toggleTheme}
-                onAuthenticated={setUser}
-                initialMode="login"
-              />
-            }
-          />
-          <Route
-            path="/signup"
-            element={
-              <AuthScreen
-                theme={theme}
-                onToggleTheme={toggleTheme}
-                onAuthenticated={setUser}
-                initialMode="signup"
-              />
-            }
-          />
+          <Route path="/" element={<Landing />} />
+          <Route path="/login" element={<AuthScreen initialMode="login" />} />
+          <Route path="/signup" element={<AuthScreen initialMode="signup" />} />
           <Route
             path="*"
             element={
               isConsolePath(location.pathname) ? (
                 <Navigate to="/login" replace />
               ) : (
-                <PublicNotFound
-                  theme={theme}
-                  onToggleTheme={toggleTheme}
-                  isLoggedIn={false}
-                />
+                <PublicNotFound />
               )
             }
           />
@@ -554,26 +392,16 @@ export default function App() {
       (!hasAiAccess || !repos.some((r) => r.enabled)));
 
   if (user.github_connected && !initialDataLoaded) {
-    return (
-      <AppShellSkeleton
-        pathname={location.pathname}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-      />
-    );
+    return <AppShellSkeleton pathname={location.pathname} />;
   }
 
   if (needsOnboarding) {
     return (
       <Suspense fallback={publicFallback}>
         <Onboarding
-          user={user}
           providers={providers}
           repos={repos}
           limits={limits}
-          notice={notice}
-          theme={theme}
-          onToggleTheme={toggleTheme}
           callApi={callAppApi}
           onProviderCreated={(created) => {
             queryClient.setQueryData(queryKeys.providers, [...providers, created]);
@@ -583,7 +411,6 @@ export default function App() {
             queryClient.setQueryData(queryKeys.reposAll, nextRepos);
             void queryClient.invalidateQueries({ queryKey: queryKeys.reposRoot });
           }}
-          onFinish={() => setOnboardingDismissed(true)}
           onLogout={handleLogout}
         />
       </Suspense>
@@ -594,13 +421,9 @@ export default function App() {
     <div className="min-h-[100dvh] flex flex-col bg-[var(--bg-canvas)]">
       <DashboardMotion />
       <TopNav
-        user={user}
         providers={providers}
         limits={limits}
         recentJobs={recentJobs}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onOpenNewJob={() => openNewJobModal()}
         onLogout={handleLogout}
       />
 
@@ -658,19 +481,12 @@ export default function App() {
                     usage={usage}
                     limits={limits}
                     loading={overviewQuery.isLoading && !overview}
-                    onOpenNewJob={() => openNewJobModal()}
                   />
                 }
               />
               <Route
                 path="/jobs"
-                element={
-                  <Jobs
-                    repos={repos}
-                    hasActiveJobs={hasActiveJobs}
-                    onOpenNewJob={() => openNewJobModal()}
-                  />
-                }
+                element={<Jobs repos={repos} hasActiveJobs={hasActiveJobs} />}
               />
               <Route
                 path="/jobs/new"
@@ -681,12 +497,8 @@ export default function App() {
                 element={
                   <JobDetail
                     recentJobs={recentJobs}
-                    user={user}
                     providers={providers}
                     limits={limits}
-                    onCreateSimilarJob={(job) =>
-                      openNewJobModal({ similarJob: job })
-                    }
                   />
                 }
               />
@@ -701,13 +513,6 @@ export default function App() {
                         queryKey: queryKeys.reposRoot,
                       });
                     }}
-                    onLaunchIssueJob={(repoId, issueNumber) =>
-                      openNewJobModal({
-                        repoId,
-                        issueNumber,
-                        sourceMode: "issue",
-                      })
-                    }
                   />
                 }
               />
@@ -742,12 +547,8 @@ export default function App() {
                 path="/settings"
                 element={
                   <Settings
-                    user={user}
                     limits={limits}
-                    theme={theme}
-                    onSetTheme={setTheme}
                     callApi={callAppApi}
-                    onUserRefresh={refreshUser}
                     onLimitsUpdated={(nextLimits) => {
                       queryClient.setQueryData(queryKeys.limits, nextLimits);
                       void queryClient.invalidateQueries({

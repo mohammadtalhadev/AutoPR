@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import * as api from "@/api";
 import type { User, WorkspaceLimitsResponse } from "@/api";
+import { useAppStore } from "@/app/store";
 import Settings from "@/features/settings/Settings";
 
 const BASE_USER: User = {
@@ -44,16 +45,8 @@ describe("Settings safety limits", () => {
       .mockResolvedValue({ ...LIMITS_PAYLOAD, daily_cost_limit_usd: "8.00" });
     const adminSpy = vi.spyOn(api, "updateLimits");
 
-    render(
-      <Settings
-        user={BASE_USER}
-        theme="light"
-        onSetTheme={() => {}}
-        callApi={(fn) => fn("token")}
-        onUserRefresh={() => {}}
-        onLogout={() => {}}
-      />,
-    );
+    useAppStore.setState({ user: BASE_USER, theme: "light" });
+    render(<Settings callApi={(fn) => fn("token")} onLogout={() => {}} />);
 
     await waitFor(() => {
       expect(screen.getByText("4 / 5 left")).toBeInTheDocument();
@@ -89,16 +82,8 @@ describe("Settings safety limits", () => {
         workspace_max_jobs_per_day: 40,
       });
 
-    render(
-      <Settings
-        user={{ ...BASE_USER, is_staff: true }}
-        theme="light"
-        onSetTheme={() => {}}
-        callApi={(fn) => fn("token")}
-        onUserRefresh={() => {}}
-        onLogout={() => {}}
-      />,
-    );
+    useAppStore.setState({ user: { ...BASE_USER, is_staff: true }, theme: "light" });
+    render(<Settings callApi={(fn) => fn("token")} onLogout={() => {}} />);
 
     const adminInput = await screen.findByLabelText("Daily job override (admin)");
     expect(adminInput).toHaveValue(null);
@@ -119,14 +104,11 @@ describe("Settings safety limits", () => {
       .spyOn(api, "submitContact")
       .mockResolvedValue({ id: 9, detail: "Message received." });
 
+    useAppStore.setState({ user: { ...BASE_USER, plan: "FREE" }, theme: "light" });
     render(
       <Settings
-        user={{ ...BASE_USER, plan: "FREE" }}
         limits={LIMITS_PAYLOAD}
-        theme="light"
-        onSetTheme={() => {}}
         callApi={(fn) => fn("token")}
-        onUserRefresh={() => {}}
         onLogout={() => {}}
       />,
     );

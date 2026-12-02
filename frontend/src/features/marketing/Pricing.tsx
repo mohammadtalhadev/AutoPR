@@ -1,19 +1,11 @@
 import { Link } from "react-router-dom";
+import { useIsLoggedIn } from "@/app/store";
 import PublicLayout from "@/components/layout/PublicLayout";
 import { ArrowRightIcon, CheckIcon } from "@/components/ui/Icons";
+import { PLAN_CATALOG } from "@/utils/plans";
+import type { PlanId } from "@/utils/plans";
 
-interface PublicPageProps {
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  isLoggedIn: boolean;
-}
-
-interface PlanCard {
-  id: string;
-  name: string;
-  price: string;
-  period: string;
-  quota: string;
+interface PlanCopy {
   subtitle: string;
   badge?: string;
   dark?: boolean;
@@ -22,23 +14,13 @@ interface PlanCard {
   features: string[];
 }
 
-export default function Pricing({
-  theme,
-  onToggleTheme,
-  isLoggedIn,
-}: PublicPageProps) {
-  const plans: PlanCard[] = [
-    {
-      id: "free",
-      name: "Free",
-      price: "$0",
-      period: "/ month",
-      quota: "10 jobs / month",
+function planCopy(isLoggedIn: boolean): Record<PlanId, PlanCopy> {
+  return {
+    FREE: {
       subtitle: "Try AutoPR's managed Docker sandboxes and PR pipeline on personal repos.",
       ctaLabel: isLoggedIn ? "Open console" : "Start free",
       ctaTo: isLoggedIn ? "/overview" : "/signup",
       features: [
-        "10 autonomous jobs per UTC calendar month, up to 5 per day",
         "5 free trial jobs on our shared key, no API key needed",
         "Bring your own OpenAI-compatible API key",
         "Docker sandbox & baseline test verification",
@@ -46,50 +28,45 @@ export default function Pricing({
         "Personal daily USD spend & retry caps",
       ],
     },
-    {
-      id: "pro",
-      name: "Pro",
-      price: "$19",
-      period: "/ month",
-      quota: "100 jobs / month",
+    PRO: {
       subtitle: "Managed compute & orchestration for solo builders shipping fixes daily.",
       badge: "Most popular",
       dark: true,
       ctaLabel: "Request Pro plan",
       ctaTo: "/contact?plan=pro",
       features: [
-        "100 autonomous jobs per UTC calendar month, up to 20 per day",
         "Unlimited connected repositories & providers",
         "Automated PR review comment revisions",
         "Lockfile-hashed Docker dependency caching",
         "Full 30-day usage & per-repo cost breakdown",
       ],
     },
-    {
-      id: "team",
-      name: "Team",
-      price: "$79",
-      period: "/ month",
-      quota: "Unlimited jobs",
+    TEAM: {
       subtitle: "High-throughput sandbox capacity for teams automating triage and PR reviews.",
       ctaLabel: "Contact for Team",
       ctaTo: "/contact?plan=team",
       features: [
-        "No monthly job cap (fair use: up to 100 jobs per day)",
         "Shared safety policy & workspace guardrails",
         "Support for self-hosted Ollama & custom HTTPS endpoints",
         "Webhook delivery inbox & audit logs",
         "Priority onboarding & architecture assistance",
       ],
     },
-  ];
+  };
+}
+
+export default function Pricing() {
+  const isLoggedIn = useIsLoggedIn();
+  const copy = planCopy(isLoggedIn);
+  const plans = PLAN_CATALOG.map((plan) => ({
+    ...plan,
+    ...copy[plan.id],
+    quota: plan.quotaLabel,
+    features: [plan.allowance, ...copy[plan.id].features],
+  }));
 
   return (
-    <PublicLayout
-      theme={theme}
-      onToggleTheme={onToggleTheme}
-      isLoggedIn={isLoggedIn}
-    >
+    <PublicLayout>
       <section className="py-16 sm:py-24">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6">
           <div className="max-w-[700px]">

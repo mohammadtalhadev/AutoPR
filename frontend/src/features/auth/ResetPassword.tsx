@@ -2,17 +2,10 @@ import { useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { confirmPasswordReset, friendlyError } from "@/api";
-import { AutoPRMark, MoonIcon, SunIcon } from "@/components/ui/Icons";
+import { AutoPRMark } from "@/components/ui/Icons";
+import ThemeToggle from "@/components/ui/ThemeToggle";
 
-interface ResetPasswordProps {
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-}
-
-export default function ResetPassword({
-  theme,
-  onToggleTheme,
-}: ResetPasswordProps) {
+export default function ResetPassword() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const uid = searchParams.get("uid") ?? "";
@@ -57,15 +50,7 @@ export default function ResetPassword({
 
   return (
     <div className="relative min-h-[100dvh] flex items-center justify-center p-4 sm:p-6 bg-[var(--bg-canvas)]">
-      <button
-        type="button"
-        onClick={onToggleTheme}
-        aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-        title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-        className="fixed top-4 right-4 w-10 h-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--ink-obsidian)] cursor-pointer"
-      >
-        {theme === "dark" ? <SunIcon size={17} /> : <MoonIcon size={17} />}
-      </button>
+      <ThemeToggle className="fixed top-4 right-4" />
 
       <div className="w-full max-w-[440px]">
         <div className="bento-card p-7 sm:p-9">

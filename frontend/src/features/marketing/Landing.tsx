@@ -9,15 +9,10 @@ import PipelineScene from "@/features/marketing/landing/scenes/PipelineScene";
 import RouterScene from "@/features/marketing/landing/scenes/RouterScene";
 import { useInView } from "@/features/marketing/landing/useInView";
 import "@/features/marketing/landing/landing.css";
+import { useAppStore, useIsLoggedIn } from "@/app/store";
 import PublicLayout from "@/components/layout/PublicLayout";
 import { ArrowRightIcon, GitHubMark, PlusIcon } from "@/components/ui/Icons";
 import { usePrefersReducedMotion } from "@/hooks/useReducedMotion";
-
-interface LandingProps {
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  isLoggedIn: boolean;
-}
 
 const WORKS_WITH = [
   { name: "GitHub", mark: "gh" },
@@ -236,9 +231,10 @@ function Scene({ id, eyebrow, icon, title, lede, more, dark, children }: ScenePr
   );
 }
 
-export default function Landing({ theme, onToggleTheme, isLoggedIn }: LandingProps) {
+export default function Landing() {
+  const isLoggedIn = useIsLoggedIn();
   const reducedMotion = usePrefersReducedMotion();
-  const dark = theme === "dark";
+  const dark = useAppStore((s) => s.theme) === "dark";
   const { openingRef, heroRef, heroContentRef, lensRef, sceneRef, diveRef } = useOpeningScroll(!reducedMotion);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const faqRef = useRef<HTMLElement>(null);
@@ -246,7 +242,7 @@ export default function Landing({ theme, onToggleTheme, isLoggedIn }: LandingPro
   const primaryTo = isLoggedIn ? "/overview" : "/signup";
 
   return (
-    <PublicLayout theme={theme} onToggleTheme={onToggleTheme} isLoggedIn={isLoggedIn} darkHero>
+    <PublicLayout darkHero>
       <div className="lx" data-motion-skip>
         <div
           id="autopr-hero"

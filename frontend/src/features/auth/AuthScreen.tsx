@@ -10,14 +10,9 @@ import {
   register,
   saveTokens,
 } from "@/api";
-import type { User } from "@/api";
-import {
-  ArrowLeftIcon,
-  AutoPRMark,
-  GitHubMark,
-  MoonIcon,
-  SunIcon,
-} from "@/components/ui/Icons";
+import { useAppStore } from "@/app/store";
+import { ArrowLeftIcon, AutoPRMark, GitHubMark } from "@/components/ui/Icons";
+import ThemeToggle from "@/components/ui/ThemeToggle";
 
 function githubErrorMessage(reason: string | null): string {
   switch (reason) {
@@ -39,18 +34,11 @@ function githubErrorMessage(reason: string | null): string {
 }
 
 interface AuthScreenProps {
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  onAuthenticated: (user: User) => void;
   initialMode?: "login" | "signup";
 }
 
-export default function AuthScreen({
-  theme,
-  onToggleTheme,
-  onAuthenticated,
-  initialMode = "login",
-}: AuthScreenProps) {
+export default function AuthScreen({ initialMode = "login" }: AuthScreenProps) {
+  const setUser = useAppStore((s) => s.setUser);
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const handledGithubRef = useRef(false);
@@ -108,7 +96,7 @@ export default function AuthScreen({
         saveTokens(tokens);
         const user = await fetchMe(tokens.access);
         if (mountedRef.current) {
-          onAuthenticated(user);
+          setUser(user);
         }
       })
       .catch((err) => {
@@ -121,7 +109,7 @@ export default function AuthScreen({
           setGithubLoading(false);
         }
       });
-  }, [searchParams, setSearchParams, onAuthenticated]);
+  }, [searchParams, setSearchParams, setUser]);
 
   async function handleGitHubAuth() {
     setError(null);
@@ -146,7 +134,7 @@ export default function AuthScreen({
       const tokens = await login(email.trim(), password);
       saveTokens(tokens);
       const user = await fetchMe(tokens.access);
-      onAuthenticated(user);
+      setUser(user);
     } catch (err) {
       setError(friendlyError(err));
     } finally {
@@ -163,15 +151,7 @@ export default function AuthScreen({
         <ArrowLeftIcon size={14} />
         <span>Home</span>
       </Link>
-      <button
-        type="button"
-        onClick={onToggleTheme}
-        aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-        title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-        className="fixed top-4 right-4 w-10 h-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--ink-obsidian)] cursor-pointer"
-      >
-        {theme === "dark" ? <SunIcon size={17} /> : <MoonIcon size={17} />}
-      </button>
+      <ThemeToggle className="fixed top-4 right-4" />
       <div className="w-full max-w-[440px]">
         <div className="bento-card p-7 sm:p-9">
           <div className="flex items-center gap-3">

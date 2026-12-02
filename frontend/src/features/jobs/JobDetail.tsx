@@ -20,9 +20,9 @@ import type {
   JobEvent,
   JobStage,
   LLMProvider,
-  User,
   WorkspaceLimitsResponse,
 } from "@/api";
+import { useAppStore, useSignedInUser } from "@/app/store";
 import DiffViewer from "@/features/jobs/DiffViewer";
 import LiveEventLog from "@/features/jobs/LiveEventLog";
 import LlmCallsPanel from "@/features/jobs/LlmCallsPanel";
@@ -44,10 +44,8 @@ import {
 
 interface JobDetailProps {
   recentJobs: Job[];
-  user: User;
   providers: LLMProvider[];
   limits?: WorkspaceLimitsResponse | null;
-  onCreateSimilarJob: (job: Job) => void;
 }
 
 const UUID_RE =
@@ -88,11 +86,12 @@ function formatDateTime(iso: string | null | undefined): string {
 
 export default function JobDetail({
   recentJobs,
-  user,
   providers,
   limits = null,
-  onCreateSimilarJob,
 }: JobDetailProps) {
+  const user = useSignedInUser();
+  const openNewJobModal = useAppStore((s) => s.openNewJobModal);
+  const onCreateSimilarJob = (job: Job) => openNewJobModal({ similarJob: job });
   const { jobId = "" } = useParams();
   const navigate = useNavigate();
   const queryClient = useQueryClient();

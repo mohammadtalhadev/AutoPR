@@ -1,23 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import type {
-  Job,
-  LLMProvider,
-  User,
-  WorkspaceLimitsResponse,
-} from "@/api";
+import type { Job, LLMProvider, WorkspaceLimitsResponse } from "@/api";
+import { useAppStore, useSignedInUser } from "@/app/store";
 import { formatRecentTime, getJobStatusMeta } from "@/utils/format";
 import { getPlanMeta, normalizePlanId } from "@/utils/plans";
-import { ArrowUpRightIcon, AutoPRMark, BellIcon, MoonIcon, PlusIcon, SunIcon } from "@/components/ui/Icons";
+import { ArrowUpRightIcon, AutoPRMark, BellIcon, PlusIcon } from "@/components/ui/Icons";
+import ThemeToggle from "@/components/ui/ThemeToggle";
 
 interface TopNavProps {
-  user: User;
   providers: LLMProvider[];
   limits?: WorkspaceLimitsResponse | null;
   recentJobs: Job[];
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  onOpenNewJob: () => void;
   onLogout: () => void;
 }
 
@@ -33,15 +26,14 @@ const PRIMARY_TABS: { to: string; label: string }[] = [
 ];
 
 export default function TopNav({
-  user,
   providers,
   limits = null,
   recentJobs,
-  theme,
-  onToggleTheme,
-  onOpenNewJob,
   onLogout,
 }: TopNavProps) {
+  const user = useSignedInUser();
+  const openNewJobModal = useAppStore((s) => s.openNewJobModal);
+  const onOpenNewJob = () => openNewJobModal();
   const location = useLocation();
   const [bellOpen, setBellOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -206,19 +198,7 @@ export default function TopNav({
             </Link>
           )}
 
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            title={
-              theme === "dark" ? "Switch to light theme" : "Switch to dark theme"
-            }
-            aria-label={
-              theme === "dark" ? "Switch to light theme" : "Switch to dark theme"
-            }
-            className="w-10 h-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--ink-obsidian)] hover:bg-[var(--bg-surface-hover)] cursor-pointer transition-colors shrink-0"
-          >
-            {theme === "dark" ? <SunIcon size={17} /> : <MoonIcon size={17} />}
-          </button>
+          <ThemeToggle className="hover:bg-[var(--bg-surface-hover)] transition-colors shrink-0" />
 
           <div className="relative" ref={bellRef}>
             <button

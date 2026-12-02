@@ -13,18 +13,20 @@ import {
   updateMe,
   updatePersonalLimits,
 } from "@/api";
-import type { User, WorkspaceLimitsResponse } from "@/api";
+import type { WorkspaceLimitsResponse } from "@/api";
+import { useAppStore, useSignedInUser } from "@/app/store";
 import { CheckIcon, CloseIcon, MoonIcon, SunIcon } from "@/components/ui/Icons";
 import Modal from "@/components/ui/Modal";
-import { getPlanMeta, normalizePlanId, PLAN_CATALOG } from "@/utils/plans";
+import {
+  getPlanMeta,
+  normalizePlanId,
+  PLAN_CATALOG,
+  planPriceLabel,
+} from "@/utils/plans";
 
 interface SettingsProps {
-  user: User;
   limits?: WorkspaceLimitsResponse | null;
-  theme: "light" | "dark";
-  onSetTheme: (next: "light" | "dark") => void;
   callApi: <T>(fn: (token: string) => Promise<T>) => Promise<T>;
-  onUserRefresh: () => Promise<void> | void;
   onLimitsUpdated?: (limits: WorkspaceLimitsResponse) => void;
   onLogout: () => void;
 }
@@ -101,15 +103,15 @@ function initialSectionFromUrl(): SettingsSection {
 }
 
 export default function Settings({
-  user,
   limits: initialLimits = null,
-  theme,
-  onSetTheme,
   callApi,
-  onUserRefresh,
   onLimitsUpdated,
   onLogout,
 }: SettingsProps) {
+  const user = useSignedInUser();
+  const theme = useAppStore((s) => s.theme);
+  const setTheme = useAppStore((s) => s.setTheme);
+  const refreshUser = useAppStore((s) => s.refreshUser);
   const [activeSection, setActiveSection] = useState<SettingsSection>(
     initialSectionFromUrl,
   );
@@ -299,7 +301,7 @@ export default function Settings({
       );
       setFirstName(updated.first_name);
       setLastName(updated.last_name);
-      await onUserRefresh();
+      await refreshUser();
       setNameSaved("Profile name updated.");
     } catch (err) {
       setNameError(friendlyError(err));
@@ -440,7 +442,7 @@ export default function Settings({
     try {
       await callApi((t) => disconnectGithub(t));
       setConfirmModalOpen(false);
-      onUserRefresh();
+      refreshUser();
     } catch (err) {
       setError(friendlyError(err));
       setDisconnecting(false);
@@ -800,7 +802,7 @@ export default function Settings({
                   <div>
                     <p className="text-[14px] font-semibold text-[#141619] m-0">
                       Request upgrade to{" "}
-                      {upgradeTarget === "TEAM" ? "Team ($79/mo)" : "Pro ($19/mo)"}
+                      {planPriceLabel(upgradeTarget)}
                     </p>
                     <p className="text-[12px] text-[#6B7280] mt-0.5 mb-0">
                       Submits an upgrade request for{" "}
@@ -1085,7 +1087,7 @@ export default function Settings({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <button
                 type="button"
-                onClick={() => onSetTheme("light")}
+                onClick={() => setTheme("light")}
                 aria-pressed={theme === "light"}
                 className={`p-4 rounded-2xl border text-left cursor-pointer transition-all flex items-center justify-between gap-3 ${
                   theme === "light"
@@ -1115,7 +1117,7 @@ export default function Settings({
 
               <button
                 type="button"
-                onClick={() => onSetTheme("dark")}
+                onClick={() => setTheme("dark")}
                 aria-pressed={theme === "dark"}
                 className={`p-4 rounded-2xl border text-left cursor-pointer transition-all flex items-center justify-between gap-3 ${
                   theme === "dark"

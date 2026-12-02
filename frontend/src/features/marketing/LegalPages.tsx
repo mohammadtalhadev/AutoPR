@@ -3,9 +3,6 @@ import PublicLayout from "@/components/layout/PublicLayout";
 
 interface LegalPageProps {
   kind: "privacy" | "terms" | "security";
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  isLoggedIn: boolean;
 }
 
 const LEGAL_CONTENT: Record<
@@ -88,20 +85,11 @@ const LEGAL_CONTENT: Record<
   },
 };
 
-export default function LegalPages({
-  kind,
-  theme,
-  onToggleTheme,
-  isLoggedIn,
-}: LegalPageProps) {
+export default function LegalPages({ kind }: LegalPageProps) {
   const doc = LEGAL_CONTENT[kind];
 
   return (
-    <PublicLayout
-      theme={theme}
-      onToggleTheme={onToggleTheme}
-      isLoggedIn={isLoggedIn}
-    >
+    <PublicLayout>
       <section className="py-16 sm:py-24">
         <div className="max-w-[820px] mx-auto px-4 sm:px-6 flex flex-col gap-6">
           <div className="bento-card p-7 sm:p-10">

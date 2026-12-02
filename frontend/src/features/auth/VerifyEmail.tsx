@@ -1,21 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { confirmVerifyEmail, friendlyError } from "@/api";
-import { AutoPRMark, CheckCircleIcon, MoonIcon, SunIcon } from "@/components/ui/Icons";
+import { useAppStore, useIsLoggedIn } from "@/app/store";
+import { AutoPRMark, CheckCircleIcon } from "@/components/ui/Icons";
+import ThemeToggle from "@/components/ui/ThemeToggle";
 
-interface VerifyEmailProps {
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  isLoggedIn: boolean;
-  onVerified?: () => Promise<void> | void;
-}
-
-export default function VerifyEmail({
-  theme,
-  onToggleTheme,
-  isLoggedIn,
-  onVerified,
-}: VerifyEmailProps) {
+export default function VerifyEmail() {
+  const isLoggedIn = useIsLoggedIn();
+  const refreshUser = useAppStore((s) => s.refreshUser);
   const [searchParams] = useSearchParams();
   const uid = searchParams.get("uid") ?? "";
   const token = searchParams.get("token") ?? "";
@@ -36,25 +28,17 @@ export default function VerifyEmail({
       .then(async (res) => {
         setStatus("ok");
         setMessage(res.detail || "Email verified.");
-        await onVerified?.();
+        await refreshUser();
       })
       .catch((err) => {
         setStatus("err");
         setMessage(friendlyError(err));
       });
-  }, [uid, token, onVerified]);
+  }, [uid, token, refreshUser]);
 
   return (
     <div className="relative min-h-[100dvh] flex items-center justify-center p-4 sm:p-6 bg-[var(--bg-canvas)]">
-      <button
-        type="button"
-        onClick={onToggleTheme}
-        aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-        title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-        className="fixed top-4 right-4 w-10 h-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--ink-obsidian)] cursor-pointer"
-      >
-        {theme === "dark" ? <SunIcon size={17} /> : <MoonIcon size={17} />}
-      </button>
+      <ThemeToggle className="fixed top-4 right-4" />
 
       <div className="w-full max-w-[440px]">
         <div className="bento-card p-7 sm:p-9 flex flex-col gap-4">

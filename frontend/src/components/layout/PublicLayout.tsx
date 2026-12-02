@@ -3,12 +3,10 @@ import type { CSSProperties, ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { AutoPRMark, CloseIcon, MenuIcon, MoonIcon, SunIcon } from "@/components/ui/Icons";
 import { usePointerEffects, useScrollReveal } from "@/components/motion/useRevealMotion";
+import { useAppStore, useIsLoggedIn } from "@/app/store";
 import "@/components/layout/PublicLayout.css";
 
 interface PublicLayoutProps {
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  isLoggedIn: boolean;
   darkHero?: boolean;
   children: ReactNode;
 }
@@ -28,12 +26,12 @@ const HIDE_AFTER = 480;
 let headerIntroPlayed = false;
 
 export default function PublicLayout({
-  theme,
-  onToggleTheme,
-  isLoggedIn,
   darkHero = false,
   children,
 }: PublicLayoutProps) {
+  const theme = useAppStore((s) => s.theme);
+  const onToggleTheme = useAppStore((s) => s.toggleTheme);
+  const isLoggedIn = useIsLoggedIn();
   const location = useLocation();
   const headerRef = useRef<HTMLElement>(null);
   const navRef = useRef<HTMLElement>(null);

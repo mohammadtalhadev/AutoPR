@@ -4,27 +4,18 @@ import { Link, useSearchParams } from "react-router-dom";
 import { friendlyError, submitContact } from "@/api";
 import PublicLayout from "@/components/layout/PublicLayout";
 import { CheckCircleIcon, ShieldIcon } from "@/components/ui/Icons";
-
-interface ContactProps {
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  isLoggedIn: boolean;
-}
+import { getPlanMeta, shortQuota } from "@/utils/plans";
 
 type TopicOption = "pro" | "team" | "support" | "security";
 
 const TOPICS: { id: TopicOption; label: string }[] = [
-  { id: "pro", label: "Upgrade to Pro (100 jobs/mo)" },
-  { id: "team", label: "Team plan (Unlimited jobs)" },
+  { id: "pro", label: `Upgrade to Pro (${shortQuota("PRO")})` },
+  { id: "team", label: `Team plan (${getPlanMeta("TEAM").quotaLabel})` },
   { id: "support", label: "Technical support & setup" },
   { id: "security", label: "Security & responsible disclosure" },
 ];
 
-export default function Contact({
-  theme,
-  onToggleTheme,
-  isLoggedIn,
-}: ContactProps) {
+export default function Contact() {
   const [searchParams] = useSearchParams();
   const initialPlan = searchParams.get("plan");
 
@@ -67,11 +58,7 @@ export default function Contact({
   }
 
   return (
-    <PublicLayout
-      theme={theme}
-      onToggleTheme={onToggleTheme}
-      isLoggedIn={isLoggedIn}
-    >
+    <PublicLayout>
       <section className="py-16 sm:py-24">
         <div className="max-w-[1100px] mx-auto px-4 sm:px-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           <div className="lg:col-span-5 flex flex-col gap-5">
@@ -95,7 +82,7 @@ export default function Contact({
                     Plan upgrades &amp; workspace quotas
                   </p>
                   <p className="text-[var(--ink-muted)] mt-1 mb-0">
-                    Include your workspace email so we can enable Pro (100 jobs/mo) or Team (unlimited) limits on your account.
+                    Include your workspace email so we can enable Pro ({shortQuota("PRO")}) or Team ({shortQuota("TEAM")}) limits on your account.
                   </p>
                 </div>
               </div>

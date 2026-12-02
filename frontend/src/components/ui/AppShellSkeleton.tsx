@@ -1,18 +1,13 @@
-import { AutoPRMark, MoonIcon, SunIcon } from "@/components/ui/Icons";
+import { AutoPRMark } from "@/components/ui/Icons";
+import ThemeToggle from "@/components/ui/ThemeToggle";
 
 interface AppShellSkeletonProps {
   pathname: string;
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
 }
 
 const NAV_PILL_WIDTHS = ["w-20", "w-16", "w-24", "w-28", "w-20", "w-16"];
 
-export default function AppShellSkeleton({
-  pathname,
-  theme,
-  onToggleTheme,
-}: AppShellSkeletonProps) {
+export default function AppShellSkeleton({ pathname }: AppShellSkeletonProps) {
   const isSettings = pathname.startsWith("/settings");
   const isCollection =
     pathname.startsWith("/jobs") ||
@@ -47,17 +42,7 @@ export default function AppShellSkeleton({
 
           <div className="order-2 xl:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
             <div className="h-[38px] w-24 sm:w-28 rounded-full skeleton-bar" />
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-              aria-label={
-                theme === "dark" ? "Switch to light theme" : "Switch to dark theme"
-              }
-              className="w-10 h-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--ink-obsidian)] cursor-pointer shrink-0"
-            >
-              {theme === "dark" ? <SunIcon size={17} /> : <MoonIcon size={17} />}
-            </button>
+            <ThemeToggle className="shrink-0" />
             <div className="w-10 h-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] skeleton-bar shrink-0" />
             <div className="w-9 h-9 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] skeleton-bar shrink-0" />
           </div>

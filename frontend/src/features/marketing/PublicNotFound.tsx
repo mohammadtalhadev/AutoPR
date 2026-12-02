@@ -1,25 +1,11 @@
 import { Link, useNavigate } from "react-router-dom";
 import PublicLayout from "@/components/layout/PublicLayout";
 
-interface PublicNotFoundProps {
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  isLoggedIn: boolean;
-}
-
-export default function PublicNotFound({
-  theme,
-  onToggleTheme,
-  isLoggedIn,
-}: PublicNotFoundProps) {
+export default function PublicNotFound() {
   const navigate = useNavigate();
 
   return (
-    <PublicLayout
-      theme={theme}
-      onToggleTheme={onToggleTheme}
-      isLoggedIn={isLoggedIn}
-    >
+    <PublicLayout>
       <section className="py-20 px-4">
         <div className="bento-card p-8 sm:p-12 text-center max-w-[540px] mx-auto flex flex-col items-center gap-4">
           <span className="badge-neutral mono text-[12px]">404</span>

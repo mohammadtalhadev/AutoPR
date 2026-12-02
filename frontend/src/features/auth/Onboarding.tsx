@@ -9,21 +9,16 @@ import {
   syncRepos,
   updateRepo,
 } from "@/api";
-import type {
-  LLMProvider,
-  Repository,
-  User,
-  WorkspaceLimitsResponse,
-} from "@/api";
+import type { LLMProvider, Repository, WorkspaceLimitsResponse } from "@/api";
+import { useAppStore, useSignedInUser } from "@/app/store";
 import {
   AutoPRMark,
   CheckIcon,
   GitHubMark,
-  MoonIcon,
   RefreshIcon,
   SparkIcon,
-  SunIcon,
 } from "@/components/ui/Icons";
+import ThemeToggle from "@/components/ui/ThemeToggle";
 
 export interface GithubNotice {
   kind: "connected" | "error";
@@ -31,17 +26,12 @@ export interface GithubNotice {
 }
 
 interface OnboardingProps {
-  user: User;
   providers: LLMProvider[];
   repos: Repository[];
   limits?: WorkspaceLimitsResponse | null;
-  notice: GithubNotice | null;
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
   callApi: <T>(fn: (token: string) => Promise<T>) => Promise<T>;
   onProviderCreated: (provider: LLMProvider) => void;
   onReposChange: (repos: Repository[]) => void;
-  onFinish: () => void;
   onLogout: () => void;
 }
 
@@ -61,19 +51,18 @@ function reasonText(reason: string | undefined): string {
 }
 
 export default function Onboarding({
-  user,
   providers,
   repos,
   limits = null,
-  notice,
-  theme,
-  onToggleTheme,
   callApi,
   onProviderCreated,
   onReposChange,
-  onFinish,
   onLogout,
 }: OnboardingProps) {
+  const user = useSignedInUser();
+  const notice = useAppStore((s) => s.notice);
+  const setOnboardingDismissed = useAppStore((s) => s.setOnboardingDismissed);
+  const onFinish = () => setOnboardingDismissed(true);
   const [usingSharedApi, setUsingSharedApi] = useState(false);
 
   const step: 1 | 2 | 3 = !user.github_connected
@@ -191,15 +180,7 @@ export default function Onboarding({
               Skip setup
             </button>
           )}
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-            className="w-10 h-10 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--ink-obsidian)] cursor-pointer"
-          >
-            {theme === "dark" ? <SunIcon size={17} /> : <MoonIcon size={17} />}
-          </button>
+          <ThemeToggle />
           <button type="button" onClick={onLogout} className="btn-pill">
             Log out
           </button>

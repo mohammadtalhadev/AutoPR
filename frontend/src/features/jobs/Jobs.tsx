@@ -9,6 +9,7 @@ import {
   retryJob,
 } from "@/api";
 import type { JobGroupItem, JobStatus, Repository } from "@/api";
+import { useAppStore } from "@/app/store";
 import Dropdown from "@/components/ui/Dropdown";
 import type { DropdownOption } from "@/components/ui/Dropdown";
 import { PlusIcon, SearchIcon } from "@/components/ui/Icons";
@@ -31,7 +32,6 @@ import { useListUrlState } from "@/hooks/useListUrlState";
 interface JobsProps {
   repos: Repository[];
   hasActiveJobs: boolean;
-  onOpenNewJob: () => void;
 }
 
 const VALID_STATUSES = new Set<JobStatus>([
@@ -54,11 +54,9 @@ const STATUS_TABS: { id: "ALL" | JobStatus; label: string }[] = [
   { id: "CANCELLED", label: "Cancelled" },
 ];
 
-export default function Jobs({
-  repos,
-  hasActiveJobs,
-  onOpenNewJob,
-}: JobsProps) {
+export default function Jobs({ repos, hasActiveJobs }: JobsProps) {
+  const openNewJobModal = useAppStore((s) => s.openNewJobModal);
+  const onOpenNewJob = () => openNewJobModal();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const {

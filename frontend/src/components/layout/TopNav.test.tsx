@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import type { User, WorkspaceLimitsResponse } from "@/api";
+import { useAppStore } from "@/app/store";
 import TopNav from "@/components/layout/TopNav";
 
 const SAMPLE_USER: User = {
@@ -29,16 +30,13 @@ const SAMPLE_LIMITS: WorkspaceLimitsResponse = {
 
 describe("TopNav", () => {
   it("shows user current plan, quota, and Plan & Upgrade link in profile menu", () => {
+    useAppStore.setState({ user: SAMPLE_USER, theme: "light" });
     render(
       <MemoryRouter initialEntries={["/overview"]}>
         <TopNav
-          user={SAMPLE_USER}
           providers={[]}
           limits={SAMPLE_LIMITS}
           recentJobs={[]}
-          theme="light"
-          onToggleTheme={() => {}}
-          onOpenNewJob={() => {}}
           onLogout={() => {}}
         />
       </MemoryRouter>,

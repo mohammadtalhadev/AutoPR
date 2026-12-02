@@ -1,12 +1,10 @@
 import { Link } from "react-router-dom";
+import { useIsLoggedIn } from "@/app/store";
 import PublicLayout from "@/components/layout/PublicLayout";
 import { ArrowRightIcon, CheckCircleIcon, ShieldIcon, TerminalIcon } from "@/components/ui/Icons";
+import { getPlanMeta } from "@/utils/plans";
 
-interface AboutProps {
-  theme: "light" | "dark";
-  onToggleTheme: () => void;
-  isLoggedIn: boolean;
-}
+const FREE_MONTHLY_JOBS = getPlanMeta("FREE").monthlyLimit;
 
 const PILLARS = [
   {
@@ -26,17 +24,10 @@ const PILLARS = [
   },
 ];
 
-export default function About({
-  theme,
-  onToggleTheme,
-  isLoggedIn,
-}: AboutProps) {
+export default function About() {
+  const isLoggedIn = useIsLoggedIn();
   return (
-    <PublicLayout
-      theme={theme}
-      onToggleTheme={onToggleTheme}
-      isLoggedIn={isLoggedIn}
-    >
+    <PublicLayout>
       <section className="py-16 sm:py-24">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 flex flex-col gap-12">
           <div className="max-w-[740px]">
@@ -76,7 +67,7 @@ export default function About({
                 See the pipeline in action
               </h2>
               <p className="text-[14.5px] text-[#9CA3AF] mt-2 mb-0 max-w-[540px]">
-                Start with 10 free jobs per month using your own API key, or reach out to discuss team deployments.
+                Start with {FREE_MONTHLY_JOBS} free jobs per month using your own API key, or reach out to discuss team deployments.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3 shrink-0">
