@@ -4,18 +4,19 @@ AutoPR turns GitHub issues and task prompts into tested, ready-to-review pull re
 
 ## Features
 
-- **Autonomous Issue-to-PR Pipeline (`agent/`, `git_ops/`, `sandbox/`)**
+- **Autonomous Issue-to-PR Pipeline (`apps/jobs/engine/`)**
   - Executes multi-stage jobs (`CLONING` -> `BASELINE_TESTS` -> `CONTEXT` -> `CODING` -> `TESTING` -> `COMMITTING` -> `PUBLISHING`).
   - Retries failed edit/test attempts up to the configured `max_attempts` within the job cost budget (`budget_usd`), enforcing file-edit safety checks (no symlink traversal, protected config/.env guards).
   - Caches repository Docker setup environments cleanly and prunes stale sandbox containers.
-- **PR Comment Revisions (`github_integration/`, `jobs/`)**
+- **PR Comment Revisions (`apps/github_integration/`, `apps/jobs/`)**
   - Listens for GitHub `issue_comment`, `pull_request_review_comment`, and `pull_request` webhook events on `/api/webhooks/github/` with HMAC-SHA256 signature verification.
   - Triggers `REVISION` jobs when an authorized collaborator (`admin`/`write`) mentions `@autopr` on an open PR, pushing updated commits directly to the PR branch and replying on the thread.
-- **Bring Your Own LLM (`llm/`)**
+- **Bring Your Own LLM (`apps/llm/`)**
   - Supports any OpenAI-compatible API endpoint with Fernet-encrypted API keys at rest, SSRF host/IP validation, token/cost tracking per call, and quick connectivity testing.
-- **Account, Security & Usage Controls (`accounts/`, `jobs/`)**
+- **Account, Security & Usage Controls (`apps/accounts/`, `apps/jobs/`)**
   - Email-based authentication with SimpleJWT access/refresh tokens, refresh-token blacklisting on password change/reset, email verification tokens, and per-endpoint DRF throttling.
-  - Per-plan monthly job quotas (`FREE`: 10/month, `PRO`: 100/month, `TEAM`: unlimited) alongside configurable daily job count (`MAX_JOBS_PER_DAY`) and daily LLM spend caps (`DAILY_COST_LIMIT_USD`).
+  - Per-plan monthly job quotas (`FREE`: 10/month, `PRO`: 100/month, `TEAM`: unlimited) alongside per-plan daily job limits (`MAX_JOBS_PER_DAY_FREE`/`_PRO`/`_TEAM`, default 5/20/100, with an optional staff override for all plans) and daily LLM spend caps (`DAILY_COST_LIMIT_USD`).
+  - Optional shared test API (`PLATFORM_LLM_*`): every user gets `PLATFORM_LLM_MAX_JOBS_PER_USER` free trial jobs (default 5, all-time, any plan) on the platform key. `PLATFORM_LLM_MODELS` adds extra models users may choose, priced as `model=input/output` per 1M tokens.
 - **Real-Time Dashboard (`frontend/`)**
   - React + TypeScript + Vite SPA streaming live job events over Django Channels WebSockets (`/ws/jobs/<job_id>/`), plus diff views, LLM call breakdowns, repository config detection, PR tracking, webhook deliveries, and system health diagnostics.
 
@@ -29,21 +30,27 @@ AutoPR turns GitHub issues and task prompts into tested, ready-to-review pull re
 
 ```text
 AutoPR/
-├── accounts/             # Custom email User model, JWT auth, password reset, email verification
-├── agent/                # Edit parsing, prompts, file selection, PR publishing pipeline
-├── config/               # Django settings, ASGI/WSGI entrypoints, Celery config, URL routing
-├── frontend/             # React + TypeScript + Vite web application
-├── git_ops/              # Temporary git workspace manager and authenticated push operations
-├── github_integration/   # GitHub OAuth flow, Fernet crypto helpers, GitHub API client & webhooks
-├── jobs/                 # Job, PullRequest, PRComment, LLMCall, WorkspaceSettings models & tasks
-├── llm/                  # BYOK LLM provider registry, SSRF guards, OpenAI-compatible wrapper
-├── repositories/         # Repository sync, config auto-detection, webhook lifecycle
-├── sandbox/              # Isolated Docker execution runner and image/container pruning
-├── Dockerfile            # Multi-stage production image running Daphne (ASGI)
-├── docker-compose.yml    # PostgreSQL, Redis, and optional web/worker/beat app profile
-├── .env.example          # Environment variable template
-└── requirements.txt      # Python dependencies
+├── apps/                     # Django apps (one package per domain)
+│   ├── accounts/             # Custom email User model, JWT auth, password reset, email verification
+│   ├── github_integration/   # GitHub OAuth flow, Fernet crypto helpers, GitHub API client & webhooks
+│   ├── jobs/                 # Job, PullRequest, PRComment, LLMCall, WorkspaceSettings models & tasks
+│   │   └── engine/           # Job runtime, not a Django app
+│   │       ├── agent/        # Edit parsing, prompts, file selection, PR publishing pipeline
+│   │       ├── git_ops/      # Temporary git workspace manager and authenticated push operations
+│   │       └── sandbox/      # Isolated Docker execution runner and image/container pruning
+│   ├── llm/                  # BYOK LLM provider registry, SSRF guards, OpenAI-compatible wrapper
+│   └── repositories/         # Repository sync, config auto-detection, webhook lifecycle
+├── config/                   # Django settings, ASGI/WSGI entrypoints, Celery config, URL routing
+├── frontend/                 # React + TypeScript + Vite web application
+├── Dockerfile                # Multi-stage production image running Daphne (ASGI)
+├── docker-compose.yml        # PostgreSQL, Redis, and optional web/worker/beat app profile
+├── .env.example              # Environment variable template
+└── requirements.txt          # Python dependencies
 ```
+
+Each Django app follows the same layout: `models.py`, `serializers.py`, `views.py`,
+`urls.py` (mounted under `/api/` by `config/urls.py`), `services.py` for business
+logic, `admin.py`, `migrations/` and a `tests/` package.
 
 ## Quick Start (Local Development)
 
