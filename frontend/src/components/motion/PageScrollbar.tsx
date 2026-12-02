@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { scrollToPosition } from "../../utils/smoothScroll";
+import { scrollToPosition } from "@/utils/smoothScroll";
 
 const PAD = 4;
 const MIN_THUMB = 40;

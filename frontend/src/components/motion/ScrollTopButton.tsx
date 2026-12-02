@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { scrollToTop } from "../../utils/smoothScroll";
+import { scrollToTop } from "@/utils/smoothScroll";
 
 const SHOW_AFTER = 560;
 const RADIUS = 19;

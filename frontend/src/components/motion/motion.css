@@ -110,6 +110,13 @@
   transform: scale(0.96);
 }
 
+/* Magnetic pull toward the cursor; offsets come from usePointerEffects. */
+[data-magnetic] {
+  translate: var(--mgx, 0px) var(--mgy, 0px);
+  transition: translate 0.35s var(--m-spring), transform 160ms var(--m-spring), background-color 180ms ease,
+    border-color 180ms ease, color 180ms ease, box-shadow 180ms ease;
+}
+
 @keyframes m-pop-in {
   from {
     opacity: 0;
@@ -560,13 +567,5 @@ main ::-webkit-scrollbar-corner {
   .scroll-top {
     right: 14px;
     bottom: 14px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .scroll-top,
-  .page-scrollbar,
-  .page-scrollbar-thumb {
-    transition: none;
   }
 }
