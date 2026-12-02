@@ -6,8 +6,9 @@ import sys
 from pathlib import Path
 
 from django.conf import settings
-from django.http import FileResponse, Http404, HttpResponse
-from django.views.decorators.http import require_safe
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseNotAllowed
+
+READ_ONLY_METHODS = ["GET", "HEAD"]
 
 CONTENT_TYPES = {
     ".css": "text/css; charset=utf-8",
@@ -42,10 +43,7 @@ WATCHED_DIRS = ("src", "public")
 
 
 def _dist_dir():
-    configured = getattr(settings, "FRONTEND_DIST_DIR", None)
-    if configured:
-        return Path(configured)
-    return Path(settings.BASE_DIR) / "frontend" / "dist"
+    return Path(settings.FRONTEND_DIST_DIR)
 
 
 def _guess_content_type(file_path):
@@ -78,8 +76,9 @@ def _file_response(file_path, cache_control):
     return response
 
 
-@require_safe
 def frontend_asset(request, asset_path):
+    if request.method not in READ_ONLY_METHODS:
+        return HttpResponseNotAllowed(READ_ONLY_METHODS)
     assets_dir = _dist_dir() / "assets"
     file_path = _safe_child(assets_dir, asset_path)
     if file_path is None:
@@ -87,8 +86,9 @@ def frontend_asset(request, asset_path):
     return _file_response(file_path, "public, max-age=31536000, immutable")
 
 
-@require_safe
 def frontend_spa(request, frontend_path=""):
+    if request.method not in READ_ONLY_METHODS:
+        return HttpResponseNotAllowed(READ_ONLY_METHODS)
     dist_dir = _dist_dir()
     if frontend_path:
         asset_file = _safe_child(dist_dir, frontend_path)

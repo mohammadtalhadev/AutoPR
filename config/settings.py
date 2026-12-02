@@ -53,15 +53,16 @@ INSTALLED_APPS = [
     "corsheaders",
     "channels",
     "rest_framework_simplejwt.token_blacklist",
-    "accounts",
-    "github_integration",
-    "repositories",
-    "llm",
-    "jobs",
+    "apps.accounts",
+    "apps.github_integration",
+    "apps.repositories",
+    "apps.llm",
+    "apps.jobs",
 ]
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.gzip.GZipMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -167,8 +168,11 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
-    "DEFAULT_PAGINATION_CLASS": "jobs.pagination.OptInPagination",
-    "PAGE_SIZE": 20,
+    "DEFAULT_PAGINATION_CLASS": "apps.jobs.pagination.OptInPagination",
+    # Views opt in to a rate by setting `throttle_scope` to a key below.
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.ScopedRateThrottle",
+    ],
     "DEFAULT_THROTTLE_RATES": {
         "job_create": "10/hour",
         "register": "5/hour",
@@ -180,6 +184,7 @@ REST_FRAMEWORK = {
         "github_auth": "20/hour",
         "github_auth_exchange": "20/hour",
         "contact": "5/hour",
+        "provider_models": "60/hour",
     },
 }
 
@@ -202,9 +207,8 @@ GITHUB_REDIRECT_URI = os.environ.get(
     "GITHUB_REDIRECT_URI", "http://127.0.0.1:8000/api/github/callback/"
 )
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://127.0.0.1:8000")
-FRONTEND_DIR = BASE_DIR / "frontend"
 FRONTEND_DIST_DIR = Path(
-    os.environ.get("FRONTEND_DIST_DIR", str(FRONTEND_DIR / "dist"))
+    os.environ.get("FRONTEND_DIST_DIR", str(BASE_DIR / "frontend" / "dist"))
 )
 
 GITHUB_WEBHOOK_SECRET = os.environ.get("GITHUB_WEBHOOK_SECRET", "")
@@ -241,16 +245,41 @@ FAKE_JOB_SLEEP_SECONDS = float(os.environ.get("FAKE_JOB_SLEEP_SECONDS", "1.0"))
 
 CELERY_BEAT_SCHEDULE = {
     "reap-stuck-jobs": {
-        "task": "jobs.tasks.reap_stuck_jobs",
+        "task": "apps.jobs.tasks.reap_stuck_jobs",
         "schedule": 600.0,
     },
     "refresh-pr-states": {
-        "task": "jobs.tasks.refresh_pr_states",
+        "task": "apps.jobs.tasks.refresh_pr_states",
         "schedule": 3600.0,
     },
 }
 
 LLM_ALLOW_PRIVATE_URLS = os.environ.get("LLM_ALLOW_PRIVATE_URLS", "False") == "True"
+PLATFORM_LLM_NAME = os.environ.get(
+    "PLATFORM_LLM_NAME", "AutoPR Shared Test API"
+)
+PLATFORM_LLM_BASE_URL = os.environ.get(
+    "PLATFORM_LLM_BASE_URL", "https://api.groq.com/openai/v1"
+)
+PLATFORM_LLM_API_KEY = os.environ.get("PLATFORM_LLM_API_KEY", "")
+PLATFORM_LLM_MODEL = os.environ.get(
+    "PLATFORM_LLM_MODEL", "llama-3.3-70b-versatile"
+)
+PLATFORM_LLM_MAX_JOBS_PER_USER = int(
+    os.environ.get("PLATFORM_LLM_MAX_JOBS_PER_USER", "5")
+)
+# Prices of PLATFORM_LLM_MODEL in USD per 1M tokens. Defaults match Groq's
+# llama-3.3-70b-versatile so shared-key jobs count toward the daily USD cap.
+PLATFORM_LLM_INPUT_PRICE_PER_MILLION = Decimal(
+    os.environ.get("PLATFORM_LLM_INPUT_PRICE_PER_MILLION", "0.59")
+)
+PLATFORM_LLM_OUTPUT_PRICE_PER_MILLION = Decimal(
+    os.environ.get("PLATFORM_LLM_OUTPUT_PRICE_PER_MILLION", "0.79")
+)
+# Extra models users may pick for shared-key jobs, comma separated, each
+# optionally priced as "model=input/output" (USD per 1M tokens), e.g.
+# "llama-3.1-8b-instant=0.05/0.08". PLATFORM_LLM_MODEL is always allowed.
+PLATFORM_LLM_MODELS = os.environ.get("PLATFORM_LLM_MODELS", "")
 
 
 LANGUAGE_CODE = "en-us"
@@ -294,7 +323,13 @@ SANDBOX_CPUS = int(os.environ.get("SANDBOX_CPUS", "2"))
 JOB_TIME_LIMIT_SECONDS = int(os.environ.get("JOB_TIME_LIMIT_SECONDS", "1200"))
 STUCK_JOB_MINUTES = int(os.environ.get("STUCK_JOB_MINUTES", "25"))
 DAILY_COST_LIMIT_USD = Decimal(os.environ.get("DAILY_COST_LIMIT_USD", "5.00"))
-MAX_JOBS_PER_DAY = int(os.environ.get("MAX_JOBS_PER_DAY", "20"))
+# Jobs a user may start per UTC day, by plan. Staff can set one workspace-wide
+# override in Settings, which then applies to every plan.
+PLAN_MAX_JOBS_PER_DAY = {
+    "FREE": int(os.environ.get("MAX_JOBS_PER_DAY_FREE", "5")),
+    "PRO": int(os.environ.get("MAX_JOBS_PER_DAY_PRO", "20")),
+    "TEAM": int(os.environ.get("MAX_JOBS_PER_DAY_TEAM", "100")),
+}
 JOB_MAX_TOKENS = int(os.environ.get("JOB_MAX_TOKENS", "500000"))
 DAILY_TOKEN_LIMIT = int(os.environ.get("DAILY_TOKEN_LIMIT", "2000000"))
 ALLOW_FAKE_JOBS = os.environ.get("ALLOW_FAKE_JOBS", "False") == "True"
