@@ -9,10 +9,10 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
-from jobs.models import Job, LLMCall
-from llm.client import LLMBudgetExceeded, LLMClient, LLMError
-from llm.models import LLMProvider
-from repositories.models import Repository
+from apps.jobs.models import Job, LLMCall
+from apps.llm.client import LLMBudgetExceeded, LLMClient, LLMError
+from apps.llm.models import LLMProvider
+from apps.repositories.models import Repository
 
 FERNET_KEY = Fernet.generate_key().decode()
 GROQ_URL = "https://api.groq.com/openai/v1"
@@ -22,7 +22,7 @@ User = get_user_model()
 
 def public_dns():
     return patch(
-        "llm.models.socket.getaddrinfo",
+        "apps.llm.models.socket.getaddrinfo",
         return_value=[
             (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))
         ],
@@ -192,7 +192,7 @@ class ProviderApiTests(TestCase):
                 "/api/llm-providers/", self._provider_payload(), format="json"
             )
         fake = FakeOpenAI([FakeReply("ok")])
-        with patch("llm.client.OpenAI", return_value=fake):
+        with patch("apps.llm.client.OpenAI", return_value=fake):
             res = self.client.post(f"/api/llm-providers/{created.data['id']}/test/")
         self.assertEqual(res.status_code, 200)
         self.assertTrue(res.data["ok"])
@@ -207,7 +207,7 @@ class ProviderApiTests(TestCase):
         fake.chat.completions.create = lambda **kwargs: (_ for _ in ()).throw(
             Exception("bad key")
         )
-        with patch("llm.client.OpenAI", return_value=fake):
+        with patch("apps.llm.client.OpenAI", return_value=fake):
             res = self.client.post(f"/api/llm-providers/{created.data['id']}/test/")
         self.assertEqual(res.status_code, 400)
         self.assertNotIn("bad key", res.data["detail"])
@@ -258,7 +258,7 @@ class LLMClientTests(TestCase):
         fake = FakeOpenAI(
             [FakeReply("done", prompt_tokens=1000, completion_tokens=500)]
         )
-        with patch("llm.client.OpenAI", return_value=fake):
+        with patch("apps.llm.client.OpenAI", return_value=fake):
             content = LLMClient(self.provider).chat(
                 self.job,
                 LLMCall.Purpose.WRITE_CODE,
@@ -281,7 +281,7 @@ class LLMClientTests(TestCase):
         self.provider.output_price_per_million = None
         self.provider.save()
         fake = FakeOpenAI([FakeReply("done")])
-        with patch("llm.client.OpenAI", return_value=fake):
+        with patch("apps.llm.client.OpenAI", return_value=fake):
             LLMClient(self.provider).chat(
                 self.job,
                 LLMCall.Purpose.SELECT_FILES,
@@ -296,7 +296,7 @@ class LLMClientTests(TestCase):
         self.job.total_cost_usd = Decimal("0.50")
         self.job.save(update_fields=["total_cost_usd"])
         fake = FakeOpenAI([FakeReply("done")])
-        with patch("llm.client.OpenAI", return_value=fake):
+        with patch("apps.llm.client.OpenAI", return_value=fake):
             with self.assertRaises(LLMBudgetExceeded):
                 LLMClient(self.provider).chat(
                     self.job,
@@ -308,7 +308,7 @@ class LLMClientTests(TestCase):
 
     def test_chat_invalid_purpose_raises(self):
         fake = FakeOpenAI([FakeReply("done")])
-        with patch("llm.client.OpenAI", return_value=fake):
+        with patch("apps.llm.client.OpenAI", return_value=fake):
             with self.assertRaises(ValueError):
                 LLMClient(self.provider).chat(
                     self.job, "NOT_A_PURPOSE", [{"role": "user", "content": "hi"}]
@@ -343,7 +343,7 @@ class CallTimeRevalidationTests(TestCase):
 
     def _mock_dns(self, ip):
         return patch(
-            "llm.client.socket.getaddrinfo",
+            "apps.llm.client.socket.getaddrinfo",
             return_value=[(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 0))],
         )
 
@@ -351,7 +351,7 @@ class CallTimeRevalidationTests(TestCase):
         self.provider.base_url = "http://127.0.0.1:9/v1"
         self.provider.save()
         fake = FakeOpenAI([FakeReply("done")])
-        with patch("llm.client.OpenAI", return_value=fake):
+        with patch("apps.llm.client.OpenAI", return_value=fake):
             with self.assertRaises(LLMError):
                 LLMClient(self.provider).chat(
                     self.job,
@@ -370,13 +370,13 @@ class CallTimeRevalidationTests(TestCase):
         self.provider.base_url = "http://127.0.0.1:9/v1"
         self.provider.save()
         fake = FakeOpenAI([FakeReply("ok")])
-        with patch("llm.client.OpenAI", return_value=fake):
+        with patch("apps.llm.client.OpenAI", return_value=fake):
             with self.assertRaises(LLMError):
                 LLMClient(self.provider).quick_test()
         self.assertEqual(fake.chat.completions.calls, [])
 
     def test_transport_pins_ip_and_keeps_hostname(self):
-        from llm.client import PinnedIPTransport
+        from apps.llm.client import PinnedIPTransport
 
         seen = {}
 
@@ -402,7 +402,7 @@ class CallTimeRevalidationTests(TestCase):
         self.assertEqual(seen["sni"], "api.groq.com")
 
     def test_transport_refuses_denied_ip_without_calling_inner(self):
-        from llm.client import PinnedIPTransport
+        from apps.llm.client import PinnedIPTransport
 
         class RecordingTransport(httpx2.BaseTransport):
             def handle_request(self, request):
@@ -417,7 +417,7 @@ class CallTimeRevalidationTests(TestCase):
                 transport.handle_request(request)
 
     def test_transport_passes_through_in_private_mode(self):
-        from llm.client import PinnedIPTransport
+        from apps.llm.client import PinnedIPTransport
 
         seen = {}
 

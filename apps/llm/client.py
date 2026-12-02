@@ -1,7 +1,8 @@
 import ipaddress
+import json
 import socket
 import time
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 import httpx2
@@ -11,7 +12,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from openai import OpenAI
 
-from jobs.models import Job, LLMCall, get_daily_cost_limit
+from apps.jobs.models import Job, LLMCall, get_daily_cost_limit
 
 MILLION = Decimal(1_000_000)
 
@@ -226,3 +227,109 @@ class LLMClient:
         )
         content = reply.choices[0].message.content
         return (content or "").strip()
+
+
+MODEL_LIST_TIMEOUT_SECONDS = 10
+MODEL_LIST_MAX_BYTES = 8 * 1024 * 1024
+MODEL_LIST_MAX_ITEMS = 1000
+MODEL_ID_MAX_LENGTH = 100
+_PRICE_CAP = Decimal("999999.99")
+
+
+def _per_million(per_token):
+    """Convert an OpenRouter-style USD-per-token price to USD per 1M tokens."""
+    if per_token is None or isinstance(per_token, bool):
+        return None
+    try:
+        value = Decimal(str(per_token)) * MILLION
+    except InvalidOperation:
+        return None
+    if value < 0 or value > _PRICE_CAP:
+        return None
+    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _model_entry(item):
+    if isinstance(item, str):
+        model_id, info = item, {}
+    elif isinstance(item, dict):
+        model_id = item.get("id") or item.get("name") or item.get("model")
+        info = item
+    else:
+        return None
+    if not isinstance(model_id, str):
+        return None
+    model_id = model_id.strip()
+    if not model_id or len(model_id) > MODEL_ID_MAX_LENGTH:
+        return None
+    entry = {"id": model_id}
+    owned_by = info.get("owned_by")
+    if isinstance(owned_by, str) and owned_by.strip():
+        entry["owned_by"] = owned_by.strip()[:100]
+    context = info.get("context_window") or info.get("context_length")
+    if isinstance(context, int) and not isinstance(context, bool) and context > 0:
+        entry["context_window"] = context
+    pricing = info.get("pricing")
+    if isinstance(pricing, dict):
+        price_in = _per_million(pricing.get("prompt"))
+        price_out = _per_million(pricing.get("completion"))
+        if price_in is not None and price_out is not None:
+            entry["input_price_per_million"] = str(price_in)
+            entry["output_price_per_million"] = str(price_out)
+    return entry
+
+
+def list_provider_models(base_url, api_key, *, transport=None):
+    """Fetch the model catalogue from an OpenAI-compatible ``GET /models``.
+
+    Uses the same pinned-IP transport as chat calls, so the request cannot be
+    pointed at private addresses unless self-hosted URLs are enabled.
+    """
+    revalidate_base_url(base_url)
+    url = base_url.rstrip("/") + "/models"
+    headers = {"Authorization": f"Bearer {api_key}", "Accept": "application/json"}
+    try:
+        with httpx2.Client(
+            transport=transport or PinnedIPTransport(),
+            follow_redirects=False,
+            timeout=MODEL_LIST_TIMEOUT_SECONDS,
+        ) as http:
+            with http.stream("GET", url, headers=headers) as response:
+                status = response.status_code
+                body = bytearray()
+                if status < 400:
+                    for chunk in response.iter_bytes():
+                        body.extend(chunk)
+                        if len(body) > MODEL_LIST_MAX_BYTES:
+                            raise LLMError("The provider's model list is too large.")
+    except httpx2.TimeoutException:
+        raise LLMError("The provider took too long to list its models.") from None
+    except httpx2.HTTPError as exc:
+        raise LLMError(f"Could not reach the provider: {exc}") from None
+    if status in (401, 403):
+        raise LLMError("The provider rejected this API key.")
+    if status == 404:
+        raise LLMError(
+            "This endpoint does not list models. Type the model name instead."
+        )
+    if 300 <= status < 400:
+        raise LLMError("The provider redirected the model list request. Check the base URL.")
+    if status >= 400:
+        raise LLMError(f"The provider returned HTTP {status} when listing models.")
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        raise LLMError("The provider returned an unreadable model list.") from None
+    items = payload
+    if isinstance(payload, dict):
+        items = payload.get("data")
+        if items is None:
+            items = payload.get("models")
+    if not isinstance(items, list):
+        raise LLMError("The provider returned an unreadable model list.")
+    models = {}
+    for item in items[:MODEL_LIST_MAX_ITEMS]:
+        entry = _model_entry(item)
+        if entry is not None:
+            models[entry["id"]] = entry
+    return sorted(models.values(), key=lambda m: m["id"].lower())

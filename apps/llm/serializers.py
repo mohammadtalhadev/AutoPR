@@ -3,6 +3,16 @@ from rest_framework import serializers
 from .models import LLMProvider
 
 
+class ProviderModelsRequestSerializer(serializers.Serializer):
+    """Where to list models from: a saved provider, an unsaved URL + key, or both."""
+
+    provider_id = serializers.IntegerField(required=False)
+    base_url = serializers.URLField(max_length=255, required=False, allow_blank=True)
+    api_key = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=True
+    )
+
+
 class LLMProviderSerializer(serializers.ModelSerializer):
     api_key = serializers.CharField(
         write_only=True, required=False, allow_blank=False, trim_whitespace=False

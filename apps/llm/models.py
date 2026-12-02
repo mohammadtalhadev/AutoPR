@@ -6,7 +6,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 
-from github_integration.crypto import decrypt_token, encrypt_token
+from apps.github_integration.crypto import decrypt_token, encrypt_token
 
 
 def validate_base_url(value):

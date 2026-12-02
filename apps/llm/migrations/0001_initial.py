@@ -1,5 +1,5 @@
 import django.db.models.deletion
-import llm.models
+import apps.llm.models
 from django.conf import settings
 from django.db import migrations, models
 
@@ -18,7 +18,7 @@ class Migration(migrations.Migration):
             fields=[
                 ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
                 ('name', models.CharField(max_length=100)),
-                ('base_url', models.URLField(default='https://api.groq.com/openai/v1', max_length=255, validators=[llm.models.validate_base_url])),
+                ('base_url', models.URLField(default='https://api.groq.com/openai/v1', max_length=255, validators=[apps.llm.models.validate_base_url])),
                 ('api_key', models.TextField()),
                 ('api_key_last4', models.CharField(blank=True, default='', max_length=4)),
                 ('model', models.CharField(default='llama-3.3-70b-versatile', max_length=100)),
