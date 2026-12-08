@@ -11,6 +11,7 @@ from apps.github_integration.client import (
     create_repo_webhook,
     delete_repo_webhook,
     get_repo_file,
+    list_repos,
 )
 from apps.github_integration.models import GitHubAccount
 
@@ -21,7 +22,8 @@ logger = logging.getLogger(__name__)
 _SIMPLE_MARKERS = (
     ("go.mod", "go", "golang:1.22", "go mod download", "go test ./..."),
     ("Cargo.toml", "rust", "rust:1.80-slim", "cargo fetch", "cargo test"),
-    ("composer.json", "php", "php:8.3-cli", "composer install", "vendor/bin/phpunit"),
+    # php:*-cli images ship without Composer; composer:2 has PHP and Composer.
+    ("composer.json", "php", "composer:2", "composer install", "vendor/bin/phpunit"),
 )
 
 _PROBE_FILES = (
@@ -147,7 +149,9 @@ def _detect_node(file_names, read_file, prefix):
     version_match = _NODE_VERSION_RE.search(node_spec)
     image = f"node:{version_match.group(1)}-slim" if version_match else "node:22-slim"
 
-    scripts = pkg.get("scripts") if isinstance(pkg.get("scripts"), dict) else {}
+    scripts = pkg.get("scripts")
+    if not isinstance(scripts, dict):
+        scripts = {}
     test_script = str(scripts.get("test") or "").strip()
     if test_script and "no test specified" not in test_script.lower():
         test = f"{runner} test"
@@ -316,3 +320,23 @@ def sync_user_repositories(user, github_repos):
                 },
             )
         user.repositories.exclude(github_id__in=seen_ids).delete()
+
+
+def sync_after_github_connect(
+    user, token, *, fetch_repos=list_repos, create_webhook=create_repo_webhook
+):
+    """Pull the repo list right after GitHub is (re)connected.
+
+    Also installs the webhook on enabled repos that have none. Failures are
+    logged, not raised: connecting GitHub must still succeed without them.
+    Returns the number of repositories synced, or None if the sync failed.
+    """
+    try:
+        github_repos = fetch_repos(token)
+    except GitHubError as exc:
+        logger.warning("Auto-sync after GitHub connect failed for %s: %s", user.pk, exc)
+        return None
+    sync_user_repositories(user, github_repos)
+    for repo in user.repositories.filter(enabled=True, webhook_id__isnull=True):
+        install_repo_webhook(repo, token, create_webhook=create_webhook)
+    return len(github_repos)

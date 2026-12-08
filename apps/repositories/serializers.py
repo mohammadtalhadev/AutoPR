@@ -8,7 +8,7 @@ class RepositorySerializer(serializers.ModelSerializer):
     job_succeeded = serializers.SerializerMethodField()
     job_finished = serializers.SerializerMethodField()
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = Repository
         fields = (
             "id",

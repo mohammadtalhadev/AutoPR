@@ -19,6 +19,8 @@ from apps.accounts.services import (
     authenticate_or_register_github_user,
 )
 from apps.jobs.tasks import handle_github_event
+from apps.repositories.models import Repository
+from apps.repositories.services import sync_after_github_connect
 
 from .client import (
     GitHubError,
@@ -79,6 +81,19 @@ def _resolve_frontend_origin(request):
     return settings.FRONTEND_URL.rstrip("/")
 
 
+def _safe_return_path(value):
+    """A same-site path like "/repositories/5", or "/" for anything else."""
+    value = (value or "").strip()
+    if (
+        not value.startswith("/")
+        or value.startswith("//")
+        or "\\" in value
+        or any(ord(ch) < 32 for ch in value)
+    ):
+        return "/"
+    return value.split("#", 1)[0][:512] or "/"
+
+
 def _start_oauth(request, state_data):
     """Store the OAuth state and return the GitHub authorize URL."""
     redirect_uri = _resolve_redirect_uri(request)
@@ -107,9 +122,13 @@ class WebhookDeliveryViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = WebhookDeliverySerializer
 
     def get_queryset(self):
-        full_names = list(
-            self.request.user.repositories.values_list("full_name", flat=True)
-        )
+        repos = Repository.objects.filter(owner=self.request.user)
+        repository = self.request.query_params.get("repository")
+        if repository:
+            if not repository.isdigit():
+                return WebhookDelivery.objects.none()
+            repos = repos.filter(id=int(repository))
+        full_names = list(repos.values_list("full_name", flat=True))
         if not full_names:
             return WebhookDelivery.objects.none()
         qs = WebhookDelivery.objects.filter(repository_full_name__in=full_names)
@@ -151,7 +170,14 @@ class GitHubConnectView(APIView):
     """Start linking GitHub to the signed-in account."""
 
     def get(self, request):
-        return _start_oauth(request, {"mode": "connect", "user_id": request.user.id})
+        return _start_oauth(
+            request,
+            {
+                "mode": "connect",
+                "user_id": request.user.id,
+                "return_to": _safe_return_path(request.query_params.get("return_to")),
+            },
+        )
 
 
 class GitHubCallbackView(APIView):
@@ -166,7 +192,7 @@ class GitHubCallbackView(APIView):
         if is_auth_flow:
             self.return_to = state_data.get("return_to", "/signup")
         else:
-            self.return_to = "/"
+            self.return_to = _safe_return_path(state_data.get("return_to"))
         self.frontend_url = state_data.get("frontend_url")
         if not self.frontend_url:
             self.frontend_url = _resolve_frontend_origin(request)
@@ -195,7 +221,8 @@ class GitHubCallbackView(APIView):
 
     def _go(self, query):
         root = (self.frontend_url or settings.FRONTEND_URL).rstrip("/")
-        return redirect(f"{root}{self.return_to}?{query}")
+        joiner = "&" if "?" in self.return_to else "?"
+        return redirect(f"{root}{self.return_to}{joiner}{query}")
 
     def _fail(self, reason):
         return self._go(f"github=error&reason={reason}")
@@ -212,7 +239,7 @@ class GitHubCallbackView(APIView):
         if taken:
             return self._fail("already_connected")
         try:
-            GitHubAccount.objects.update_or_create(
+            account, _ = GitHubAccount.objects.update_or_create(
                 user_id=user_id,
                 defaults={
                     "github_id": profile["id"],
@@ -220,15 +247,18 @@ class GitHubCallbackView(APIView):
                     "avatar_url": profile.get("avatar_url", ""),
                     "scopes": scopes,
                     "access_token": encrypt_token(token),
+                    "token_rejected_at": None,
                 },
             )
         except IntegrityError:
             return self._fail("already_connected")
+        sync_after_github_connect(account.user, token)
         return self._go("github=connected")
 
     def _sign_in(self, profile, token, scopes):
         verified_email = ""
-        if not GitHubAccount.objects.filter(github_id=profile["id"]).exists():
+        existing = GitHubAccount.objects.filter(github_id=profile["id"]).first()
+        if existing is None:
             try:
                 verified_email = pick_verified_email(get_user_emails(token))
             except GitHubError:
@@ -241,6 +271,9 @@ class GitHubCallbackView(APIView):
             return self._fail(exc.reason)
         except IntegrityError:
             return self._fail("already_connected")
+        # First link, or the old token had been revoked: pull repos now.
+        if existing is None or existing.token_rejected_at is not None:
+            sync_after_github_connect(user, token)
         exchange_code = secrets.token_urlsafe(32)
         cache.set(f"github_auth_exchange:{exchange_code}", user.id, timeout=EXCHANGE_TTL)
         return self._go(f"github_code={exchange_code}")
@@ -290,7 +323,7 @@ class GitHubWebhookView(APIView):
                     event=request.headers.get("X-GitHub-Event", ""),
                     payload=request.data if isinstance(request.data, dict) else {},
                 )
-                transaction.on_commit(lambda: handle_github_event.delay(delivery.id))
+                transaction.on_commit(lambda: handle_github_event.delay(delivery.pk))
         except IntegrityError:
             return Response(status=status.HTTP_200_OK)
         return Response(status=status.HTTP_202_ACCEPTED)

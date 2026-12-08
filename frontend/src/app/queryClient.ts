@@ -1,5 +1,5 @@
 import { QueryClient } from "@tanstack/react-query";
-import { ApiError, callApiWithRefresh } from "@/api";
+import { ApiError, callApiWithRefresh, isGitHubReauthError } from "@/api";
 import { useAppStore } from "@/app/store";
 
 export const queryClient = new QueryClient({
@@ -11,7 +11,7 @@ export const queryClient = new QueryClient({
       retry: (failureCount, error) => {
         if (
           error instanceof ApiError &&
-          [400, 401, 403, 404, 429].includes(error.status)
+          [400, 401, 403, 404, 409, 429].includes(error.status)
         ) {
           return false;
         }
@@ -31,5 +31,16 @@ export function callAppApi<T>(
       useAppStore.getState().clearSession();
       queryClient.clear();
     },
+  }).catch((err: unknown) => {
+    if (isGitHubReauthError(err)) flagGitHubReauth();
+    throw err;
   });
+}
+
+/** Show the app-wide "Reconnect GitHub" banner. */
+function flagGitHubReauth() {
+  const { user, setUser } = useAppStore.getState();
+  if (user && !user.github_reauth_required) {
+    setUser({ ...user, github_reauth_required: true });
+  }
 }

@@ -18,7 +18,7 @@ from .models import (
 
 
 class PRCommentSerializer(serializers.ModelSerializer):
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = PRComment
         fields = [
             "id",
@@ -34,7 +34,7 @@ class PRCommentSerializer(serializers.ModelSerializer):
 
 
 class PullRequestSerializer(serializers.ModelSerializer):
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = PullRequest
         fields = [
             "id",
@@ -49,7 +49,7 @@ class PullRequestSerializer(serializers.ModelSerializer):
 
 
 class JobAttemptSerializer(serializers.ModelSerializer):
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = JobAttempt
         fields = [
             "id",
@@ -66,13 +66,13 @@ class JobAttemptSerializer(serializers.ModelSerializer):
 
 
 class JobEventSerializer(serializers.ModelSerializer):
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = JobEvent
         fields = ["seq", "stage", "level", "message", "data", "created_at"]
 
 
 class LLMCallSerializer(serializers.ModelSerializer):
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = LLMCall
         fields = [
             "id",
@@ -116,7 +116,7 @@ class JobListSerializer(serializers.ModelSerializer):
     )
     pull_request = PullRequestSerializer(read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = Job
         fields = [
             "id", "repository", "repository_name", "llm_provider",

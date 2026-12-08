@@ -1,15 +1,14 @@
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.github_integration.models import GitHubAccount
 from apps.repositories.models import Repository
 
 from apps.jobs.models import Job
 
-User = get_user_model()
 
 IN_MEMORY_CHANNEL_LAYERS = {
     "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}

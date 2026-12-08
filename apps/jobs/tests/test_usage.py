@@ -1,16 +1,14 @@
 from datetime import date, timedelta
 from decimal import Decimal
 
-from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.jobs.models import Job, LLMCall, PullRequest
 from apps.llm.models import LLMProvider
 from apps.repositories.models import Repository
-
-User = get_user_model()
 
 
 class UsageTests(TestCase):

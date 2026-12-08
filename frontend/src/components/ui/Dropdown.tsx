@@ -1,4 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { CheckIcon, ChevronDownIcon } from "@/components/ui/Icons";
 
 export interface DropdownOption<T extends string = string> {
@@ -40,6 +42,8 @@ export default function Dropdown<T extends string = string>({
 
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const listboxId = useId();
 
@@ -57,9 +61,12 @@ export default function Dropdown<T extends string = string>({
   useEffect(() => {
     if (!open) return;
     function handleOutside(e: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
-        setOpen(false);
+      const target = e.target as Node;
+      // The menu is portalled to <body>, so it is not inside rootRef.
+      if (rootRef.current?.contains(target) || listRef.current?.contains(target)) {
+        return;
       }
+      setOpen(false);
     }
     function handleKey(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -75,6 +82,58 @@ export default function Dropdown<T extends string = string>({
       window.removeEventListener("keydown", handleKey);
     };
   }, [open]);
+
+  // The menu is portalled and fixed-positioned so a scrolling parent (such as
+  // the modal card) cannot clip it. Keep it pinned to the trigger.
+  useLayoutEffect(() => {
+    if (!open) {
+      setMenuStyle(null);
+      return;
+    }
+    function place() {
+      const trigger = triggerRef.current;
+      if (!trigger) return;
+      const rect = trigger.getBoundingClientRect();
+      const gap = 6;
+      const edge = 8;
+      const viewportW = window.innerWidth;
+      const viewportH = window.innerHeight;
+      const spaceBelow = viewportH - rect.bottom - gap - edge;
+      const spaceAbove = rect.top - gap - edge;
+      const openUp = spaceBelow < 200 && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(120, Math.min(280, openUp ? spaceAbove : spaceBelow));
+      const maxWidth = viewportW - edge * 2;
+      const style: CSSProperties = {
+        position: "fixed",
+        minWidth: Math.min(rect.width, maxWidth),
+        maxWidth,
+        maxHeight,
+      };
+      if (openUp) {
+        style.bottom = viewportH - rect.top + gap;
+      } else {
+        style.top = rect.bottom + gap;
+      }
+      if (align === "right") {
+        style.right = Math.max(edge, viewportW - rect.right);
+      } else {
+        style.left = Math.max(edge, Math.min(rect.left, viewportW - edge - rect.width));
+      }
+      setMenuStyle(style);
+    }
+    function handleScroll(e: Event) {
+      // Scrolling inside the menu itself does not move the trigger.
+      if (listRef.current && e.target === listRef.current) return;
+      place();
+    }
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [open, align]);
 
   useEffect(() => {
     if (!open) return;
@@ -153,15 +212,17 @@ export default function Dropdown<T extends string = string>({
         />
       </button>
 
-      {open && (
+      {open && menuStyle && createPortal(
         <div
+          ref={listRef}
           id={listboxId}
           role="listbox"
           aria-label={ariaLabel}
           tabIndex={-1}
+          data-lenis-prevent
           onKeyDown={(e) => handleKeyNavigation(e, false)}
-          className={`m-pop ${align === "right" ? "" : "m-pop-left"} absolute ${align === "right" ? "right-0" : "left-0"} min-w-full w-max max-w-[calc(100vw-2rem)] mt-1.5 rounded-[14px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-[6px] max-h-[280px] overflow-y-auto z-40`}
-          style={{ boxShadow: "0 8px 32px rgba(0, 0, 0, 0.12)" }}
+          className={`m-pop ${align === "right" ? "" : "m-pop-left"} w-max rounded-[14px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-[6px] overflow-y-auto overscroll-contain z-[60]`}
+          style={{ ...menuStyle, boxShadow: "0 8px 32px rgba(0, 0, 0, 0.12)" }}
         >
           {options.map((opt, idx) => {
             const isSelected = opt.value === value;
@@ -205,7 +266,8 @@ export default function Dropdown<T extends string = string>({
               </button>
             );
           })}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

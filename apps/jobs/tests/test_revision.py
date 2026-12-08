@@ -6,9 +6,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
-from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 
+from apps.accounts.models import User
 from apps.jobs.engine.agent.pipeline import JobPipeline
 from apps.jobs.engine.agent.prompts import build_select_files_messages, build_write_code_messages
 from apps.jobs.engine.agent.steps import publish
@@ -28,7 +28,6 @@ from apps.llm.models import LLMProvider
 from apps.repositories.models import Repository
 from apps.jobs.engine.sandbox.runner import TestResult
 
-User = get_user_model()
 
 PR_BRANCH = "autopr/42-add-multiply"
 

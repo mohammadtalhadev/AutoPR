@@ -1,13 +1,13 @@
 from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
-from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db import IntegrityError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.github_integration.client import (
     GitHubError,
     create_repo_webhook,
@@ -25,7 +25,6 @@ from apps.github_integration.services import cancel_user_jobs
 from apps.jobs.models import Job, JobEvent
 from apps.repositories.models import Repository
 
-User = get_user_model()
 
 TEST_KEY = Fernet.generate_key().decode()
 
@@ -39,6 +38,9 @@ TEST_KEY = Fernet.generate_key().decode()
 )
 class GitHubOAuthTests(TestCase):
     def setUp(self):
+        sync_patcher = patch("apps.github_integration.views.sync_after_github_connect")
+        self.mock_sync = sync_patcher.start()
+        self.addCleanup(sync_patcher.stop)
         self.client = APIClient()
         self.user = User.objects.create_user(
             email="talha@example.com", password="testpass123"
@@ -86,6 +88,53 @@ class GitHubOAuthTests(TestCase):
         self.assertEqual(account.github_id, 12345)
         self.assertNotIn("gho_testtoken", account.access_token)
         self.assertEqual(account.get_access_token(), "gho_testtoken")
+        self.mock_sync.assert_called_once_with(self.user, "gho_testtoken")
+
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
+    def test_reconnect_returns_to_page_and_clears_rejected_flag(
+        self, mock_exchange, mock_get_user
+    ):
+        account = GitHubAccount(user=self.user, github_id=12345, login="talhadev")
+        account.set_access_token("gho_old")
+        account.save()
+        Repository.objects.create(
+            owner=self.user, github_id=11, name="shop", full_name="acme/shop"
+        )
+        GitHubAccount.flag_token_rejected(self.user.id)
+        mock_exchange.return_value = ("gho_new", "repo")
+        mock_get_user.return_value = {"id": 12345, "login": "talhadev"}
+        connect = self.client.get(
+            reverse("github_connect"), {"return_to": "/repositories/7?focus=issues"}
+        )
+        state = connect.data["authorize_url"].split("state=")[1].split("&")[0]
+        response = self.client.get(
+            reverse("github_callback"), {"code": "abc", "state": state}
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            response["Location"],
+            "http://localhost:5173/repositories/7?focus=issues&github=connected",
+        )
+        account.refresh_from_db()
+        self.assertIsNone(account.token_rejected_at)
+        self.assertEqual(account.get_access_token(), "gho_new")
+        self.assertTrue(Repository.objects.filter(github_id=11).exists())
+
+    @patch("apps.github_integration.views.get_user")
+    @patch("apps.github_integration.views.exchange_code_for_token")
+    def test_connect_ignores_offsite_return_path(self, mock_exchange, mock_get_user):
+        mock_exchange.return_value = ("gho_new", "repo")
+        mock_get_user.return_value = {"id": 12345, "login": "talhadev"}
+        for bad in ("https://evil.example/", "//evil.example/x", "/\evil.example"):
+            connect = self.client.get(reverse("github_connect"), {"return_to": bad})
+            state = connect.data["authorize_url"].split("state=")[1].split("&")[0]
+            response = self.client.get(
+                reverse("github_callback"), {"code": "abc", "state": state}
+            )
+            self.assertEqual(
+                response["Location"], "http://localhost:5173/?github=connected", bad
+            )
 
     def test_callback_with_bad_state_redirects_with_error(self):
         response = self.client.get(
@@ -413,6 +462,9 @@ class WebhookDeliveryModelTests(TestCase):
 )
 class GitHubSignupLoginTests(TestCase):
     def setUp(self):
+        sync_patcher = patch("apps.github_integration.views.sync_after_github_connect")
+        self.mock_sync = sync_patcher.start()
+        self.addCleanup(sync_patcher.stop)
         cache.clear()
         self.client = APIClient()
 

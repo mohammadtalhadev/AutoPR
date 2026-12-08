@@ -8,10 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
-from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.jobs.engine.agent.edits import Edit, EditParseError, apply_edits, parse_edits
 from apps.jobs.engine.agent.errors import JobFailed
 from apps.jobs.engine.agent.pipeline import JobPipeline
@@ -25,7 +25,6 @@ from apps.repositories.models import Repository
 
 FERNET_KEY = Fernet.generate_key().decode()
 
-User = get_user_model()
 
 IN_MEMORY_CHANNEL_LAYERS = {
     "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}

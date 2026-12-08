@@ -1,16 +1,14 @@
 from asgiref.sync import sync_to_async
 from channels.testing import WebsocketCommunicator
-from django.contrib.auth import get_user_model
 from django.test import TransactionTestCase, override_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from config.asgi import application
+from apps.accounts.models import User
 from apps.jobs.events import EventLog
 from apps.jobs.models import Job
 from apps.jobs.tests.test_jobs import IN_MEMORY_CHANNEL_LAYERS
 from apps.repositories.models import Repository
-
-User = get_user_model()
 
 
 @override_settings(CHANNEL_LAYERS=IN_MEMORY_CHANNEL_LAYERS)

@@ -2,7 +2,6 @@ import re
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
-from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.core.cache import cache
@@ -14,7 +13,7 @@ from apps.github_integration.models import GitHubAccount
 from apps.jobs.models import Job
 from apps.repositories.models import Repository
 
-from apps.accounts.models import ContactMessage
+from apps.accounts.models import ContactMessage, User
 from apps.accounts.tokens import (
     email_verification_token_generator,
     encode_uid,
@@ -22,7 +21,6 @@ from apps.accounts.tokens import (
     verification_token_for,
 )
 
-User = get_user_model()
 
 LINK_RE = re.compile(r"uid=(\S+)&token=(\S+)")
 

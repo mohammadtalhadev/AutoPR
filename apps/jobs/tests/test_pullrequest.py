@@ -1,11 +1,9 @@
-from django.contrib.auth import get_user_model
 from django.db import IntegrityError
 from django.test import TestCase
 
+from apps.accounts.models import User
 from apps.jobs.models import PullRequest
 from apps.repositories.models import Repository
-
-User = get_user_model()
 
 
 class PullRequestModelTests(TestCase):

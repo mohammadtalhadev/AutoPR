@@ -1,12 +1,16 @@
+# Ports are bound to 127.0.0.1 so Postgres, Redis and the app are not reachable
+# from other machines. On a server, put a reverse proxy or tunnel in front of
+# 127.0.0.1:8000 for public access.
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: autopr
-      POSTGRES_PASSWORD: autopr
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-autopr}
       POSTGRES_DB: autopr
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - autopr-db:/var/lib/postgresql/data
     healthcheck:
@@ -17,8 +21,9 @@ services:
 
   redis:
     image: redis:7
+    restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - autopr-redis:/data
     healthcheck:
@@ -30,16 +35,17 @@ services:
   web:
     build: .
     profiles: ["app"]
+    restart: unless-stopped
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgres://autopr:autopr@db:5432/autopr
+      DATABASE_URL: postgres://autopr:${POSTGRES_PASSWORD:-autopr}@db:5432/autopr
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/0
       REDIS_URL: redis://redis:6379/1
       CHANNEL_LAYERS_REDIS_URL: redis://redis:6379/0
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -49,15 +55,27 @@ services:
   worker:
     build: .
     profiles: ["app"]
+    restart: unless-stopped
     command: celery -A config worker -l info
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgres://autopr:autopr@db:5432/autopr
+      DATABASE_URL: postgres://autopr:${POSTGRES_PASSWORD:-autopr}@db:5432/autopr
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/0
       REDIS_URL: redis://redis:6379/1
       CHANNEL_LAYERS_REDIS_URL: redis://redis:6379/0
+    # The sandbox starts job containers on the host's Docker daemon. That daemon
+    # bind-mounts each job workspace by its path, so the worker's /tmp (where
+    # workspaces are created) must be the host's /tmp. Access to docker.sock is
+    # root-level access to the host: run this stack only on a dedicated machine.
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /tmp:/tmp
+    # Group that owns docker.sock: 0 on Docker Desktop; on Linux set DOCKER_GID
+    # to the output of `getent group docker | cut -d: -f3`.
+    group_add:
+      - "${DOCKER_GID:-0}"
     depends_on:
       db:
         condition: service_healthy
@@ -67,11 +85,12 @@ services:
   beat:
     build: .
     profiles: ["app"]
+    restart: unless-stopped
     command: celery -A config beat -l info
     env_file:
       - .env
     environment:
-      DATABASE_URL: postgres://autopr:autopr@db:5432/autopr
+      DATABASE_URL: postgres://autopr:${POSTGRES_PASSWORD:-autopr}@db:5432/autopr
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/0
       REDIS_URL: redis://redis:6379/1

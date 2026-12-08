@@ -3,11 +3,11 @@ import shutil
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
 
-from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.jobs.engine.agent.pipeline import JobPipeline
 from apps.github_integration.models import GitHubAccount, WebhookDelivery
 from apps.jobs.models import Job, PullRequest, get_workspace_settings
@@ -21,8 +21,6 @@ from apps.jobs.tests.test_pipeline import (
 )
 from apps.llm.models import LLMProvider
 from apps.repositories.models import Repository
-
-User = get_user_model()
 
 
 def _make_user(email="t@example.com"):
@@ -232,12 +230,19 @@ class OptInPaginationTests(TestCase):
 class HealthTests(TestCase):
     def setUp(self):
         self.user = _make_user()
+        self.user.is_staff = True
+        self.user.save()
         self.client = APIClient()
         self.client.force_authenticate(self.user)
 
     def test_health_requires_login(self):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.client.get("/api/health/").status_code, 401)
+
+    def test_health_is_staff_only(self):
+        self.user.is_staff = False
+        self.user.save()
+        self.assertEqual(self.client.get("/api/health/").status_code, 403)
 
     def test_health_reports_database_and_redis_ok(self):
         response = self.client.get("/api/health/")
@@ -266,6 +271,73 @@ class HealthTests(TestCase):
         self.assertEqual(response.data["checks"]["celery"], "ok")
         self.assertEqual(response.data["checks"]["docker"], "ok")
         self.assertEqual(response.data["status"], "ok")
+
+    def _worker_control(self, docker_replies):
+        mock_control = MagicMock()
+        mock_control.inspect.return_value.ping.return_value = {
+            "worker@host": {"ok": "pong"}
+        }
+        mock_control.broadcast.return_value = docker_replies
+        return mock_control
+
+    def test_health_docker_comes_from_worker_when_web_has_no_socket(self):
+        # docker-compose: only the worker container has /var/run/docker.sock.
+        control = self._worker_control([{"worker@host": {"docker": "ok"}}])
+        with (
+            patch("docker.from_env", side_effect=Exception("no socket in web")),
+            patch("config.celery.app.control", control),
+        ):
+            response = self.client.get("/api/health/")
+        self.assertEqual(response.data["checks"]["docker"], "ok")
+        self.assertEqual(response.data["status"], "ok")
+        control.broadcast.assert_called_once_with(
+            "docker_ping", reply=True, timeout=2, limit=1
+        )
+        # Celery 5: the timeout goes to inspect(); ping() takes no timeout.
+        control.inspect.assert_called_once_with(timeout=2)
+        control.inspect.return_value.ping.assert_called_once_with()
+
+    def test_health_worker_without_docker_is_degraded(self):
+        control = self._worker_control([{"worker@host": {"docker": "down"}}])
+        with (
+            patch("docker.from_env", return_value=MagicMock()),
+            patch("config.celery.app.control", control),
+        ):
+            response = self.client.get("/api/health/")
+        self.assertEqual(response.data["checks"]["docker"], "down")
+        self.assertEqual(response.data["status"], "degraded")
+
+    def test_health_falls_back_to_local_docker_for_old_worker(self):
+        # A worker started before docker_ping existed answers with an error.
+        control = self._worker_control(
+            [{"worker@host": {"error": "KeyError('docker_ping')"}}]
+        )
+        with (
+            patch("docker.from_env", side_effect=Exception("no daemon")),
+            patch("config.celery.app.control", control),
+        ):
+            response = self.client.get("/api/health/")
+        self.assertEqual(response.data["checks"]["docker"], "down")
+
+    def test_health_without_workers_skips_broadcast(self):
+        control = MagicMock()
+        control.inspect.return_value.ping.return_value = None
+        with (
+            patch("docker.from_env", return_value=MagicMock()),
+            patch("config.celery.app.control", control),
+        ):
+            response = self.client.get("/api/health/")
+        self.assertEqual(response.data["checks"]["celery"], "unknown")
+        self.assertEqual(response.data["checks"]["docker"], "ok")
+        control.broadcast.assert_not_called()
+
+    def test_docker_ping_control_command(self):
+        from apps.jobs.tasks import docker_ping
+
+        with patch("docker.from_env", return_value=MagicMock()):
+            self.assertEqual(docker_ping(None), {"docker": "ok"})
+        with patch("docker.from_env", side_effect=Exception("no daemon")):
+            self.assertEqual(docker_ping(None), {"docker": "down"})
 
 
 @override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)
@@ -377,6 +449,28 @@ class WebhookDeliveryApiTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["delivery_id"], "d-mine")
         self.assertEqual(response.data["event"], "issue_comment")
+
+    def test_repository_filter_limits_to_that_repo(self):
+        second = _make_repo(self.user, github_id=2, full_name="me/second")
+        WebhookDelivery.objects.create(
+            delivery_id="d-second",
+            event="issue_comment",
+            payload={"repository": {"full_name": "me/second"}},
+        )
+        response = self.client.get(
+            f"/api/webhooks/deliveries/?repository={second.id}"
+        )
+        self.assertEqual(
+            [row["delivery_id"] for row in response.data], ["d-second"]
+        )
+
+    def test_repository_filter_ignores_other_users_repo(self):
+        other_user = _make_user("o@example.com")
+        other_repo = _make_repo(other_user, github_id=3, full_name="other/repo")
+        response = self.client.get(
+            f"/api/webhooks/deliveries/?repository={other_repo.id}"
+        )
+        self.assertEqual(response.data, [])
 
     def test_other_users_delivery_is_404(self):
         other = WebhookDelivery.objects.get(delivery_id="d-other")

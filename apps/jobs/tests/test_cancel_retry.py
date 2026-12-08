@@ -1,12 +1,10 @@
-from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.jobs.models import Job
 from apps.jobs.tests.test_jobs import IN_MEMORY_CHANNEL_LAYERS
 from apps.repositories.models import Repository
-
-User = get_user_model()
 
 
 @override_settings(

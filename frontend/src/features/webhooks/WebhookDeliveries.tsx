@@ -49,7 +49,9 @@ function extractActionSummary(payload: Record<string, unknown>): string {
   return action || "Webhook payload";
 }
 
-export default function WebhookDeliveries() {
+/** Full page for staff, or one repository's deliveries when `repositoryId` is set. */
+export default function WebhookDeliveries({ repositoryId }: { repositoryId?: number }) {
+  const embedded = repositoryId !== undefined;
   const queryClient = useQueryClient();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<10 | 20 | 50>(20);
@@ -67,8 +69,9 @@ export default function WebhookDeliveries() {
       pageSize,
       processed: filter,
       q: debouncedQuery.trim() || undefined,
+      repository: repositoryId,
     }),
-    [page, pageSize, filter, debouncedQuery],
+    [page, pageSize, filter, debouncedQuery, repositoryId],
   );
 
   const deliveriesQuery = useWebhookDeliveriesPageQuery(pageParams, true);
@@ -111,26 +114,38 @@ export default function WebhookDeliveries() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-[32px] font-semibold tracking-tight text-[#141619] m-0">
-            Webhook Deliveries
-          </h1>
-          <p className="text-[14px] text-[#6B7280] mt-1 mb-0">
-            Received GitHub webhook payloads for your synced repositories, newest first. Signature rejections return HTTP 401 before storage.
-          </p>
-        </div>
+        {embedded ? (
+          <div>
+            <h2 className="text-[18px] font-semibold text-[#141619] m-0">
+              Webhook deliveries
+            </h2>
+            <p className="text-[12.5px] text-[#6B7280] mt-0.5 mb-0">
+              GitHub events received for this repository. Check here when an @autopr comment did not start a job.
+            </p>
+          </div>
+        ) : (
+          <div>
+            <h1 className="text-[32px] font-semibold tracking-tight text-[#141619] m-0">
+              Webhook Deliveries
+            </h1>
+            <p className="text-[14px] text-[#6B7280] mt-1 mb-0">
+              Received GitHub webhook payloads for your synced repositories, newest first. Signature rejections return HTTP 401 before storage.
+            </p>
+          </div>
+        )}
 
         <button
           type="button"
           onClick={() => void deliveriesQuery.refetch()}
           disabled={deliveriesQuery.isFetching}
-          className="btn-obsidian"
+          className={embedded ? "btn-pill" : "btn-obsidian"}
         >
           <RefreshIcon size={15} className={deliveriesQuery.isFetching ? "animate-spin" : ""} />
           <span>{deliveriesQuery.isFetching ? "Refreshing…" : "Refresh"}</span>
         </button>
       </div>
 
+      {!embedded && (
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         <div className="bento-card-sm p-4">
           <div className="flex items-start justify-between gap-2">
@@ -166,6 +181,7 @@ export default function WebhookDeliveries() {
           </p>
         </div>
       </div>
+      )}
 
       {error && (
         <div
@@ -176,7 +192,7 @@ export default function WebhookDeliveries() {
         </div>
       )}
 
-      <div className="bento-card p-5 flex flex-col gap-4">
+      <div className={embedded ? "flex flex-col gap-4" : "bento-card p-5 flex flex-col gap-4"}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex rounded-full bg-[#F1F2F4] p-1 gap-1">
             {(

@@ -14,15 +14,15 @@ interface TopNavProps {
   onLogout: () => void;
 }
 
-const PRIMARY_TABS: { to: string; label: string }[] = [
+const PRIMARY_TABS: { to: string; label: string; staffOnly?: boolean }[] = [
   { to: "/overview", label: "Overview" },
   { to: "/jobs", label: "Jobs" },
   { to: "/repositories", label: "Repositories" },
   { to: "/pull-requests", label: "Pull Requests" },
   { to: "/providers", label: "Providers" },
   { to: "/usage", label: "Usage" },
-  { to: "/webhooks", label: "Webhooks" },
-  { to: "/status", label: "Status" },
+  { to: "/webhooks", label: "Webhooks", staffOnly: true },
+  { to: "/status", label: "Status", staffOnly: true },
 ];
 
 export default function TopNav({
@@ -161,7 +161,7 @@ export default function TopNav({
           className="dash-nav order-3 xl:order-2 w-full xl:w-auto xl:ml-auto flex items-center gap-1.5 overflow-x-auto flex-nowrap pb-1 xl:pb-0 [scrollbar-width:none]"
         >
           <span ref={pillRef} className="dash-nav-pill" aria-hidden="true" />
-          {PRIMARY_TABS.map((tab) => (
+          {PRIMARY_TABS.filter((tab) => !tab.staffOnly || user.is_staff).map((tab) => (
             <NavLink
               key={tab.to}
               to={tab.to}
@@ -350,22 +350,26 @@ export default function TopNav({
                 >
                   Settings &amp; Profile
                 </Link>
-                <Link
-                  to="/webhooks"
-                  role="menuitem"
-                  onClick={() => setProfileOpen(false)}
-                  className="block w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--ink-obsidian)] hover:bg-[var(--bg-surface-muted)] no-underline transition-colors"
-                >
-                  Webhook Deliveries
-                </Link>
-                <Link
-                  to="/status"
-                  role="menuitem"
-                  onClick={() => setProfileOpen(false)}
-                  className="block w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--ink-obsidian)] hover:bg-[var(--bg-surface-muted)] no-underline transition-colors"
-                >
-                  System Status
-                </Link>
+                {user.is_staff && (
+                  <>
+                    <Link
+                      to="/webhooks"
+                      role="menuitem"
+                      onClick={() => setProfileOpen(false)}
+                      className="block w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--ink-obsidian)] hover:bg-[var(--bg-surface-muted)] no-underline transition-colors"
+                    >
+                      Webhook Deliveries
+                    </Link>
+                    <Link
+                      to="/status"
+                      role="menuitem"
+                      onClick={() => setProfileOpen(false)}
+                      className="block w-full text-left px-3 py-2 rounded-xl text-[13px] font-medium text-[var(--ink-obsidian)] hover:bg-[var(--bg-surface-muted)] no-underline transition-colors"
+                    >
+                      System Status
+                    </Link>
+                  </>
+                )}
                 <div className="h-px bg-[var(--border-hairline)] my-1.5 mx-2" role="separator" />
                 <Link
                   to="/home"

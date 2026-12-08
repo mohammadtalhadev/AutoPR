@@ -3,6 +3,7 @@ import time
 from datetime import timedelta
 
 from celery import shared_task
+from celery.worker.control import control_command
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Max
@@ -30,6 +31,22 @@ from .quotas import (
 )
 
 AUTOPR_TRIGGER_RE = re.compile(r"(?<!\w)@autopr\b", re.IGNORECASE)
+
+
+@control_command()
+def docker_ping(state):
+    """Report whether this worker can reach Docker (read by /api/health/).
+
+    A remote control command, not a task: the worker's main process answers
+    it even while every pool slot is busy running a job.
+    """
+    try:
+        import docker
+
+        docker.from_env(timeout=3).ping()
+        return {"docker": "ok"}
+    except Exception:
+        return {"docker": "down"}
 
 
 @shared_task(bind=True, max_retries=0)
@@ -256,7 +273,12 @@ def evaluate_pr_comment_reason(pr, author, body, *, is_bot=False):
             permission = get_collaborator_permission(
                 token, pr.repository.full_name, author
             )
-        except (GitHubError, ValueError):
+        except GitHubError as exc:
+            if exc.token_rejected:
+                GitHubAccount.flag_token_rejected(account.user_id)
+                return "GitHub token revoked; owner must reconnect GitHub"
+            return "could not verify permission"
+        except ValueError:
             return "could not verify permission"
         if permission not in ("admin", "write"):
             return "author not allowed"
@@ -513,7 +535,13 @@ def refresh_one_pr(pr, *, account_tokens=None):
         data = github_client.get_pull_request(
             token, pr.repository.full_name, pr.number
         )
-    except GitHubError:
+    except GitHubError as exc:
+        if exc.token_rejected:
+            owner_id = pr.repository.owner_id
+            GitHubAccount.flag_token_rejected(owner_id)
+            # Skip this owner's other PRs: the same token would fail again.
+            if account_tokens is not None:
+                account_tokens[owner_id] = None
         return False
     if data["state"] == "closed":
         new_state = (
@@ -542,6 +570,10 @@ def refresh_pr_states(self):
     owner_ids = {pr.repository.owner_id for pr in open_prs}
     account_tokens = {}
     for account in GitHubAccount.objects.filter(user_id__in=owner_ids):
+        if account.token_rejected_at is not None:
+            # Known-revoked token: wait for the owner to reconnect.
+            account_tokens[account.user_id] = None
+            continue
         try:
             account_tokens[account.user_id] = account.get_access_token()
         except ValueError:

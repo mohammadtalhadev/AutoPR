@@ -22,6 +22,7 @@ import AppShellSkeleton from "@/components/ui/AppShellSkeleton";
 import NewJobModal from "@/features/jobs/NewJobModal";
 import TopNav from "@/components/layout/TopNav";
 import DashboardMotion from "@/components/motion/DashboardMotion";
+import ReconnectGitHubButton from "@/components/ui/ReconnectGitHubButton";
 import {
   queryKeys,
   useAllReposQuery,
@@ -435,10 +436,10 @@ export default function App() {
               className="rounded-2xl bg-[#DCFCE7] text-[#14532D] px-4 py-3 text-[13.5px] font-medium flex items-center justify-between gap-3"
             >
               <span>
-                GitHub connected as @{user.github_login}.{" "}
+                GitHub connected as @{user.github_login}. Your repositories were synced.{" "}
                 {limits?.platform_llm_enabled
-                  ? "Sync repositories to start running jobs with the shared test API or your own AI provider."
-                  : "Sync repositories and add an AI provider to start running jobs."}
+                  ? "Enable a repository to start running jobs with the shared test API or your own AI provider."
+                  : "Enable a repository and add an AI provider to start running jobs."}
               </span>
               <button
                 type="button"
@@ -447,6 +448,20 @@ export default function App() {
               >
                 Dismiss
               </button>
+            </div>
+          )}
+
+          {user.github_reauth_required && (
+            <div
+              role="alert"
+              className="rounded-2xl bg-[#FEF3C7] text-[#92400E] px-4 py-3 text-[13.5px] font-medium flex flex-wrap items-center justify-between gap-3"
+            >
+              <span>
+                GitHub access for @{user.github_login} was revoked or has expired. Syncing,
+                issues and pull requests are paused. Reconnect GitHub to resume; your
+                repositories and settings are kept.
+              </span>
+              <ReconnectGitHubButton />
             </div>
           )}
 
@@ -541,8 +556,12 @@ export default function App() {
                 }
               />
               <Route path="/usage" element={<Usage limits={limits} />} />
-              <Route path="/webhooks" element={<WebhookDeliveries />} />
-              <Route path="/status" element={<SystemStatus repos={repos} />} />
+              {user.is_staff && (
+                <>
+                  <Route path="/webhooks" element={<WebhookDeliveries />} />
+                  <Route path="/status" element={<SystemStatus />} />
+                </>
+              )}
               <Route
                 path="/settings"
                 element={

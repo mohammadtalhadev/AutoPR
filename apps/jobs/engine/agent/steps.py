@@ -268,6 +268,7 @@ def parse_pr_text(reply_text):
 def publish(llm, job, diff, test_summary, attempt=None):
     from apps.github_integration.client import (
         BOT_COMMENT_MARKER,
+        REAUTH_MESSAGE,
         GitHubError,
         create_pull_request,
         post_pr_comment,
@@ -298,6 +299,9 @@ def publish(llm, job, diff, test_summary, attempt=None):
                 comment_body,
             )
         except GitHubError as exc:
+            if exc.token_rejected:
+                GitHubAccount.flag_token_rejected(job.user_id)
+                raise JobFailed(REAUTH_MESSAGE) from exc
             raise JobFailed(f"Could not comment on the pull request: {exc}") from exc
         return job.pull_request
     if job.issue_number:
@@ -314,6 +318,9 @@ def publish(llm, job, diff, test_summary, attempt=None):
             body=body,
         )
     except GitHubError as exc:
+        if exc.token_rejected:
+            GitHubAccount.flag_token_rejected(job.user_id)
+            raise JobFailed(REAUTH_MESSAGE) from exc
         raise JobFailed(f"Could not open the pull request: {exc}") from exc
     state = {
         "open": PullRequest.State.OPEN,

@@ -15,6 +15,7 @@ export interface WebhookDeliveryListParams {
   pageSize?: number;
   processed?: "all" | "processed" | "unprocessed";
   q?: string;
+  repository?: number;
 }
 
 /** Returns a plain list without `page`, a paginated response with it. */
@@ -31,6 +32,7 @@ export function listWebhookDeliveries(
     page_size: params.pageSize,
     processed,
     q: params.q,
+    repository: params.repository,
   });
   return request<WebhookDelivery[] | PaginatedResponse<WebhookDelivery>>(
     `/api/webhooks/deliveries/${query}`,

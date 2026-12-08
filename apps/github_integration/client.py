@@ -8,10 +8,20 @@ TIMEOUT = 10
 BOT_COMMENT_MARKER = "<!-- autopr-bot -->"
 
 
+REAUTH_MESSAGE = (
+    "GitHub access was revoked or has expired. Reconnect GitHub to continue."
+)
+
+
 class GitHubError(Exception):
     def __init__(self, message, status=0):
         super().__init__(message)
         self.status = status
+
+    @property
+    def token_rejected(self):
+        """GitHub refused the stored OAuth token (revoked or invalid)."""
+        return self.status == 401
 
 
 def _request(method, url, token=None, **kwargs):

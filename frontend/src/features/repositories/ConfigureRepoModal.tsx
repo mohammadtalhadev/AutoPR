@@ -13,6 +13,10 @@ interface ConfigureRepoModalProps {
   onClose: () => void;
   onSaved: (updated: Repository) => void;
   onViewRepoDetail: (repoId: number) => void;
+  /** Start with "enabled" on, e.g. after an enable that needs manual setup. */
+  enableOnSave?: boolean;
+  /** Replaces the default note at the top of the form. */
+  note?: string;
 }
 
 export default function ConfigureRepoModal({
@@ -21,6 +25,8 @@ export default function ConfigureRepoModal({
   onClose,
   onSaved,
   onViewRepoDetail,
+  enableOnSave = false,
+  note,
 }: ConfigureRepoModalProps) {
   const [enabled, setEnabled] = useState(false);
   const [language, setLanguage] = useState("");
@@ -34,18 +40,19 @@ export default function ConfigureRepoModal({
 
   useEffect(() => {
     if (!repo) return;
-    setEnabled(repo.enabled);
+    setEnabled(enableOnSave || repo.enabled);
     setLanguage("");
     setSetupCommand(repo.setup_command);
     setTestCommand(repo.test_command);
     setDockerImage(repo.docker_image);
     setError(null);
     setStatusNote(
-      !repo.test_command.trim() && !repo.setup_command.trim()
-        ? "Configure or auto-detect a test command before enabling this repository."
-        : null,
+      note ??
+        (!repo.test_command.trim() && !repo.setup_command.trim()
+          ? "Configure or auto-detect a test command before enabling this repository."
+          : null),
     );
-  }, [repo]);
+  }, [repo, enableOnSave, note]);
 
   async function handleAutoDetect() {
     if (!repo) return;

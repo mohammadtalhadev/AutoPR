@@ -18,7 +18,7 @@ class LLMProviderSerializer(serializers.ModelSerializer):
         write_only=True, required=False, allow_blank=False, trim_whitespace=False
     )
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = LLMProvider
         fields = [
             "id",

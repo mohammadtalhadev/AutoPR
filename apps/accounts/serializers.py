@@ -1,21 +1,18 @@
-from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
-from .models import ContactMessage
+from .models import ContactMessage, User
 from .services import register_user
 from .tokens import decode_uid, email_verification_token_generator
-
-User = get_user_model()
 
 
 class ContactMessageSerializer(serializers.ModelSerializer):
     name = serializers.CharField(max_length=150, trim_whitespace=True)
     message = serializers.CharField(max_length=5000, trim_whitespace=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = ContactMessage
         fields = ("id", "name", "email", "topic", "message", "created_at")
         read_only_fields = ("id", "created_at")
@@ -24,7 +21,7 @@ class ContactMessageSerializer(serializers.ModelSerializer):
 class RegisterSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, min_length=8)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = User
         fields = ("id", "email", "password", "first_name", "last_name")
         read_only_fields = ("id",)
@@ -41,9 +38,10 @@ class UserSerializer(serializers.ModelSerializer):
     github_connected = serializers.SerializerMethodField()
     github_login = serializers.SerializerMethodField()
     github_avatar = serializers.SerializerMethodField()
+    github_reauth_required = serializers.SerializerMethodField()
     has_usable_password = serializers.SerializerMethodField()
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = User
         fields = (
             "id",
@@ -58,6 +56,7 @@ class UserSerializer(serializers.ModelSerializer):
             "github_connected",
             "github_login",
             "github_avatar",
+            "github_reauth_required",
         )
         read_only_fields = (
             "id",
@@ -79,12 +78,16 @@ class UserSerializer(serializers.ModelSerializer):
         account = getattr(obj, "github_account", None)
         return account.avatar_url if account else None
 
+    def get_github_reauth_required(self, obj):
+        account = getattr(obj, "github_account", None)
+        return bool(account and account.token_rejected_at)
+
     def get_has_usable_password(self, obj):
         return obj.has_usable_password()
 
 
 class MeUpdateSerializer(serializers.ModelSerializer):
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF stubs declare Meta; runtime has none
         model = User
         fields = ("first_name", "last_name")
         extra_kwargs = {

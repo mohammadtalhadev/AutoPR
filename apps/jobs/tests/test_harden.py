@@ -7,12 +7,13 @@ from unittest.mock import patch
 
 from cryptography.fernet import Fernet
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.github_integration.client import GitHubError
 from apps.github_integration.models import GitHubAccount
 from apps.jobs.engine.git_ops.workspace import cleanup_stale_workspaces
@@ -30,8 +31,6 @@ def plans_with_daily_limits(**daily):
     for plan, cap in daily.items():
         plans[plan]["max_jobs_per_day"] = cap
     return plans
-
-User = get_user_model()
 
 
 def _make_user(email="t@example.com"):
@@ -249,6 +248,33 @@ class PRRefreshTests(TestCase):
         self.assertEqual(first.state, PullRequest.State.OPEN)
         self.assertEqual(second.state, PullRequest.State.MERGED)
         self.assertEqual(report["updated"], [str(second.id)])
+
+    def test_revoked_token_flags_account_and_skips_owner_prs(self):
+        self._pr(7)
+        self._pr(8)
+        with patch(
+            "apps.github_integration.client.get_pull_request",
+            side_effect=GitHubError("Bad credentials", status=401),
+        ) as mock_get:
+            report = refresh_pr_states()
+        self.assertEqual(report["updated"], [])
+        # One 401 is enough: the owner's other PRs are not retried.
+        mock_get.assert_called_once()
+        self.account.refresh_from_db()
+        self.assertIsNotNone(self.account.token_rejected_at)
+        with patch("apps.github_integration.client.get_pull_request") as mock_get:
+            refresh_pr_states()
+        mock_get.assert_not_called()
+
+    def test_manual_refresh_with_revoked_token_asks_for_reconnect(self):
+        self._pr(7)
+        with patch(
+            "apps.github_integration.client.get_pull_request",
+            side_effect=GitHubError("Bad credentials", status=401),
+        ):
+            response = self.client.post(reverse("pullrequest-refresh"))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "github_reauth_required")
 
     def test_pr_without_github_account_is_skipped(self):
         other = _make_user("o@example.com")

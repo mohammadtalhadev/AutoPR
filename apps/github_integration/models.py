@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 from .crypto import decrypt_token, encrypt_token
 
@@ -15,6 +16,8 @@ class GitHubAccount(models.Model):
     avatar_url = models.URLField(blank=True)
     access_token = models.TextField()
     scopes = models.CharField(max_length=255, blank=True)
+    # Set when GitHub answers 401 for this token; cleared on reconnect.
+    token_rejected_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -26,6 +29,13 @@ class GitHubAccount(models.Model):
 
     def get_access_token(self) -> str:
         return decrypt_token(self.access_token)
+
+    @classmethod
+    def flag_token_rejected(cls, user_id) -> None:
+        """Record that GitHub refused this user's token (answered 401)."""
+        cls.objects.filter(user_id=user_id, token_rejected_at__isnull=True).update(
+            token_rejected_at=timezone.now()
+        )
 
 
 class WebhookDelivery(models.Model):

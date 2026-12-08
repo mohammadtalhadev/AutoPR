@@ -1,12 +1,12 @@
 import logging
 
-from django.contrib.auth import get_user_model
 from django.db import transaction
 
 from apps.github_integration.models import GitHubAccount
 
+from .models import User
+
 logger = logging.getLogger(__name__)
-User = get_user_model()
 
 
 class GitHubAuthError(Exception):
@@ -59,12 +59,14 @@ def authenticate_or_register_github_user(*, profile, email, token, scopes):
             account.avatar_url = avatar_url
             account.scopes = scopes
             account.set_access_token(token)
+            account.token_rejected_at = None
             account.save(
                 update_fields=[
                     "login",
                     "avatar_url",
                     "scopes",
                     "access_token",
+                    "token_rejected_at",
                     "updated_at",
                 ]
             )

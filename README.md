@@ -131,6 +131,10 @@ docker compose --profile app up --build -d
 docker compose --profile app exec web python manage.py migrate
 ```
 
+The `worker` service mounts `/var/run/docker.sock` and the host's `/tmp` so it can start sandbox containers on the host's Docker daemon (job workspaces are bind-mounted by path, so `/tmp` must be the same inside and outside the container). Docker socket access is root-level access to the host, so run this stack on a dedicated machine. On Linux, set `DOCKER_GID` in `.env` to the group that owns the socket (`getent group docker | cut -d: -f3`); Docker Desktop needs no setting.
+
+All ports are bound to `127.0.0.1`, and every service restarts with the Docker daemon (`restart: unless-stopped`). On a server, set `POSTGRES_PASSWORD` before the first start and put a reverse proxy (for example Caddy) or a tunnel in front of `127.0.0.1:8000`.
+
 ## Key API Endpoints
 
 | Prefix / Route | Purpose |

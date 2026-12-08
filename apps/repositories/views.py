@@ -3,6 +3,7 @@ from django.db.models import Case, Count, F, IntegerField, Q, Value, When
 from rest_framework import status, viewsets
 from rest_framework.exceptions import APIException
 from rest_framework.generics import get_object_or_404
+from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -15,6 +16,8 @@ from apps.github_integration.client import (
     list_repo_contents,
     list_repos,
 )
+from apps.github_integration.errors import GitHubReauthRequired
+from apps.github_integration.models import GitHubAccount
 from apps.jobs.engine.sandbox.prune import clear_repo_cache
 from apps.jobs.engine.sandbox.runner import SandboxError
 
@@ -37,6 +40,32 @@ class GitHubNotConnected(APIException):
 class GitHubUnavailable(APIException):
     status_code = status.HTTP_502_BAD_GATEWAY
     default_detail = "GitHub request failed."
+
+
+class RepoConfigRequired(APIException):
+    """Enabling needs commands, and none could be detected from the repo."""
+
+    status_code = status.HTTP_400_BAD_REQUEST
+    default_code = "config_required"
+
+    def __init__(self, full_name):
+        super().__init__(
+            detail={
+                "detail": (
+                    f"Could not auto-detect how to build and test {full_name}. "
+                    "Set the setup and test commands manually, then enable it."
+                ),
+                "code": self.default_code,
+            }
+        )
+
+
+def github_failure(exc, user):
+    """The API error for a failed GitHub call."""
+    if exc.token_rejected:
+        GitHubAccount.flag_token_rejected(user.id)
+        return GitHubReauthRequired()
+    return GitHubUnavailable(str(exc))
 
 
 # ---------------------------------------------------------------- helpers
@@ -84,6 +113,7 @@ def delete_webhook(user, repo):
 class RepositoryViewSet(viewsets.ReadOnlyModelViewSet):
     """List, read and update (PATCH) the user's repositories."""
 
+    request: Request  # DRF's Request, not Django's HttpRequest
     serializer_class = RepositorySerializer
 
     def get_queryset(self):
@@ -128,17 +158,57 @@ class RepositoryViewSet(viewsets.ReadOnlyModelViewSet):
         return repos
 
     def partial_update(self, request, pk=None):
-        """Turning `enabled` on installs the GitHub webhook; off removes it."""
+        """Turning `enabled` on installs the GitHub webhook; off removes it.
+
+        Enabling a repo with no setup or test command first auto-detects them
+        from the repo's files. If nothing is detected, the repo stays
+        disabled and the response asks for the commands (code
+        "config_required").
+        """
         repo = self.get_object()
         was_enabled = repo.enabled
         serializer = self.get_serializer(repo, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        repo = serializer.save()
+        fields = serializer.validated_data
+        detected = None
+        if not was_enabled and fields.get("enabled") is True:
+            setup = fields.get("setup_command", repo.setup_command)
+            test = fields.get("test_command", repo.test_command)
+            if not setup.strip() and not test.strip():
+                detected = self._detect_config(request.user, repo)
+        extra = {}
+        if detected is not None:
+            extra = {
+                "setup_command": detected["setup_command"],
+                "test_command": detected["test_command"],
+            }
+            if detected["docker_image"]:
+                extra["docker_image"] = detected["docker_image"]
+        repo = serializer.save(**extra)
         if not was_enabled and repo.enabled and repo.webhook_id is None:
             install_webhook(request.user, repo)
         elif was_enabled and not repo.enabled and repo.webhook_id is not None:
             delete_webhook(request.user, repo)
-        return Response(serializer.data)
+        data = dict(self.get_serializer(repo).data)
+        if detected is not None:
+            data["auto_detected"] = {
+                "stack": detected["detected"],
+                "file": detected["file"],
+            }
+        return Response(data)
+
+    @staticmethod
+    def _detect_config(user, repo):
+        token = require_github_token(user)
+        try:
+            detected = detect_repository_config(
+                repo, token, fetch_file=get_repo_file, list_contents=list_repo_contents
+            )
+        except GitHubError as exc:
+            raise github_failure(exc, user)
+        if not detected["detected"]:
+            raise RepoConfigRequired(repo.full_name)
+        return detected
 
 
 class RepositorySummaryView(APIView):
@@ -170,7 +240,7 @@ class RepositorySyncView(APIView):
         try:
             github_repos = list_repos(token)
         except GitHubError as exc:
-            raise GitHubUnavailable(str(exc))
+            raise github_failure(exc, request.user)
         sync_user_repositories(request.user, github_repos)
         repos = repos_with_job_counts(request.user)
         return Response(
@@ -206,7 +276,7 @@ class RepositoryDetectConfigView(APIView):
                 repo, token, fetch_file=get_repo_file, list_contents=list_repo_contents
             )
         except GitHubError as exc:
-            raise GitHubUnavailable(str(exc))
+            raise github_failure(exc, request.user)
         return Response(payload)
 
 
@@ -231,7 +301,7 @@ class RepositoryIssuesView(APIView):
         created_ts = 0
         if repo.created_at:
             created_ts = int(repo.created_at.timestamp() * 1_000_000)
-        cache_key = f"repo_issues:{repo.id}:{created_ts}"
+        cache_key = f"repo_issues:{repo.pk}:{created_ts}"
         if request.query_params.get("refresh") != "1":
             cached = cache.get(cache_key)
             if cached is not None:
@@ -240,7 +310,7 @@ class RepositoryIssuesView(APIView):
         try:
             items = list_issues(token, repo.full_name)
         except GitHubError as exc:
-            raise GitHubUnavailable(str(exc))
+            raise github_failure(exc, request.user)
         issues = []
         for issue in items:
             issues.append(

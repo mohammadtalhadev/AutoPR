@@ -19,6 +19,8 @@ export interface Repository {
   job_total?: number;
   job_succeeded?: number;
   job_finished?: number;
+  /** Set when enabling filled in the commands by auto-detection. */
+  auto_detected?: { stack: string; file: string | null };
 }
 
 export interface RepositoryPatch {

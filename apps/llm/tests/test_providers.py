@@ -5,10 +5,10 @@ from unittest.mock import patch
 
 import httpx2
 from cryptography.fernet import Fernet
-from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.jobs.models import Job, LLMCall
 from apps.llm.client import LLMBudgetExceeded, LLMClient, LLMError
 from apps.llm.models import LLMProvider
@@ -16,8 +16,6 @@ from apps.repositories.models import Repository
 
 FERNET_KEY = Fernet.generate_key().decode()
 GROQ_URL = "https://api.groq.com/openai/v1"
-
-User = get_user_model()
 
 
 def public_dns():

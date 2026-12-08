@@ -1,17 +1,7 @@
-import { useState } from "react";
-import { clearRepoCache, friendlyError } from "@/api";
-import type {
-  HealthCheckState,
-  Repository,
-  SystemHealthResponse,
-} from "@/api";
-import { RefreshIcon, TrashIcon } from "@/components/ui/Icons";
+import { friendlyError } from "@/api";
+import type { HealthCheckState, SystemHealthResponse } from "@/api";
+import { RefreshIcon } from "@/components/ui/Icons";
 import { useSystemHealthQuery } from "@/api/queries";
-import { callAppApi } from "@/app/queryClient";
-
-interface SystemStatusProps {
-  repos: Repository[];
-}
 
 const CHECK_DESCRIPTIONS: Record<
   keyof SystemHealthResponse["checks"],
@@ -48,33 +38,11 @@ function checkLabel(state: HealthCheckState | undefined): string {
   return "Checking";
 }
 
-export default function SystemStatus({ repos }: SystemStatusProps) {
+export default function SystemStatus() {
   const healthQuery = useSystemHealthQuery(true);
   const health = healthQuery.data ?? null;
   const loading = healthQuery.isFetching;
   const error = healthQuery.error ? friendlyError(healthQuery.error) : null;
-  const [clearingId, setClearingId] = useState<number | null>(null);
-  const [cacheNotice, setCacheNotice] = useState<{
-    kind: "ok" | "err";
-    text: string;
-  } | null>(null);
-
-  async function handleClearCache(repo: Repository) {
-    setClearingId(repo.id);
-    setCacheNotice(null);
-    try {
-      await callAppApi((t) => clearRepoCache(t, repo.id));
-      setCacheNotice({
-        kind: "ok",
-        text: `Cleared cached sandbox image and baseline for ${repo.full_name}.`,
-      });
-    } catch (err) {
-      setCacheNotice({ kind: "err", text: friendlyError(err) });
-    } finally {
-      setClearingId(null);
-    }
-  }
-
   const checkEntries = (
     Object.keys(CHECK_DESCRIPTIONS) as Array<keyof SystemHealthResponse["checks"]>
   ).map((key) => ({
@@ -143,71 +111,6 @@ export default function SystemStatus({ repos }: SystemStatusProps) {
           </div>
         ))}
       </div>
-
-      <section className="bento-card p-6 flex flex-col gap-4">
-        <div>
-          <h2 className="text-[18px] font-semibold text-[#141619] m-0">
-            Cached sandbox setup images
-          </h2>
-          <p className="text-[12.5px] text-[#6B7280] mt-0.5 mb-0">
-            Clear a repository&apos;s cached setup image and stored baseline so the next job reinstalls dependencies fresh.
-          </p>
-        </div>
-
-        {cacheNotice && (
-          <div
-            role={cacheNotice.kind === "err" ? "alert" : "status"}
-            className={`rounded-xl px-4 py-3 text-[13px] font-medium ${
-              cacheNotice.kind === "err"
-                ? "bg-[#FEE2E2] text-[#991B1B]"
-                : "bg-[#DCFCE7] text-[#14532D]"
-            }`}
-          >
-            {cacheNotice.text}
-          </div>
-        )}
-
-        {repos.length === 0 ? (
-          <div className="rounded-2xl bg-[#F7F8FA] p-6 text-center text-[13.5px] text-[#6B7280]">
-            No synced repositories yet.
-          </div>
-        ) : (
-          <div className="flex flex-col divide-y divide-black/6">
-            {repos.map((repo) => (
-              <div
-                key={repo.id}
-                className="py-3.5 flex flex-wrap items-center justify-between gap-3"
-              >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[14px] font-semibold text-[#141619]">
-                      {repo.full_name}
-                    </span>
-                    <span className={repo.enabled ? "badge-mint" : "badge-neutral"}>
-                      {repo.enabled ? "Enabled" : "Disabled"}
-                    </span>
-                  </div>
-                  <p className="text-[12px] text-[#6B7280] mono mt-1 mb-0">
-                    {repo.docker_image || "No docker image configured"}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={clearingId === repo.id}
-                  onClick={() => handleClearCache(repo)}
-                  className="btn-pill min-h-[38px] text-[12.5px] shrink-0"
-                >
-                  <TrashIcon size={14} />
-                  <span>
-                    {clearingId === repo.id ? "Clearing…" : "Clear cache"}
-                  </span>
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
     </div>
   );
 }

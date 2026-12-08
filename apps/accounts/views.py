@@ -1,5 +1,4 @@
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.mail import send_mail
 from rest_framework import status
@@ -17,6 +16,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from apps.github_integration.views import cleanup_github_for_user
 
+from .models import User
 from .serializers import (
     ChangePasswordSerializer,
     ContactMessageSerializer,
@@ -30,7 +30,6 @@ from .serializers import (
 )
 from .tokens import encode_uid, reset_token_for, verification_token_for
 
-User = get_user_model()
 
 LOGIN_MAX_ATTEMPTS = 5
 LOGIN_LOCKOUT_SECONDS = 15 * 60

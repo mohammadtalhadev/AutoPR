@@ -50,7 +50,7 @@ export const LANGUAGE_PRESETS: LanguagePreset[] = [
   {
     id: "php",
     label: "PHP",
-    dockerImage: "php:8.3-cli",
+    dockerImage: "composer:2",
     setupCommand: "composer install",
     testCommand: "vendor/bin/phpunit",
   },

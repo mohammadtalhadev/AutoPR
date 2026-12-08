@@ -43,6 +43,8 @@ describe("TopNav", () => {
     );
 
     expect(screen.getByRole("button", { name: "New job" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Webhooks" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Status" })).not.toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", { name: "Profile menu (Mohammad Talha)" }),
@@ -52,5 +54,16 @@ describe("TopNav", () => {
     expect(screen.getByText("92 / 100 jobs left this month")).toBeInTheDocument();
     const upgradeLink = screen.getByRole("menuitem", { name: /Plan & Upgrade/ });
     expect(upgradeLink).toHaveAttribute("href", "/settings?section=plan");
+  });
+
+  it("shows Webhooks and Status tabs to staff only", () => {
+    useAppStore.setState({ user: { ...SAMPLE_USER, is_staff: true }, theme: "light" });
+    render(
+      <MemoryRouter initialEntries={["/overview"]}>
+        <TopNav providers={[]} limits={SAMPLE_LIMITS} recentJobs={[]} onLogout={() => {}} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("link", { name: "Webhooks" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Status" })).toBeInTheDocument();
   });
 });

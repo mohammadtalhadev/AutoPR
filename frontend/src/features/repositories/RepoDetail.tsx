@@ -6,6 +6,8 @@ import {
   detectRepoConfig,
   friendlyError,
   getRepo,
+  isConfigRequiredError,
+  isGitHubReauthError,
   getRepoIssues,
   reinstallRepoWebhook,
   updateRepo,
@@ -14,6 +16,8 @@ import type { Issue, Repository } from "@/api";
 import { useAppStore } from "@/app/store";
 import type { LanguagePreset } from "@/features/repositories/languagePresets";
 import LanguagePresetField from "@/features/repositories/LanguagePresetField";
+import WebhookDeliveries from "@/features/webhooks/WebhookDeliveries";
+import ReconnectGitHubButton from "@/components/ui/ReconnectGitHubButton";
 import { scrollToElement } from "@/utils/smoothScroll";
 import {
   ArrowLeftIcon,
@@ -45,6 +49,7 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
   const [issues, setIssues] = useState<Issue[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [needsReauth, setNeedsReauth] = useState(false);
 
   const [enabled, setEnabled] = useState(false);
   const [language, setLanguage] = useState("");
@@ -55,7 +60,11 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
   const [detecting, setDetecting] = useState(false);
   const [clearingCache, setClearingCache] = useState(false);
   const [reinstallingWebhook, setReinstallingWebhook] = useState(false);
-  const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(
+  const [banner, setBanner] = useState<{
+    kind: "ok" | "err";
+    text: string;
+    reauth?: boolean;
+  } | null>(
     null,
   );
 
@@ -70,6 +79,7 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
     }
     setLoading(true);
     setError(null);
+    setNeedsReauth(false);
     try {
       const [fetchedRepo, fetchedIssues] = await Promise.all([
         callApi((t) => getRepo(t, repoId)),
@@ -84,6 +94,7 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
       setDockerImage(fetchedRepo.docker_image);
     } catch (err) {
       setError(friendlyError(err));
+      setNeedsReauth(isGitHubReauthError(err));
     } finally {
       setLoading(false);
     }
@@ -129,7 +140,11 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
         text: `Auto-detected ${detected.detected} (${detected.file}). Review and click Save changes.`,
       });
     } catch (err) {
-      setBanner({ kind: "err", text: friendlyError(err) });
+      setBanner({
+        kind: "err",
+        text: friendlyError(err),
+        reauth: isGitHubReauthError(err),
+      });
     } finally {
       setDetecting(false);
     }
@@ -148,13 +163,7 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
 
   async function handleSave(e: FormEvent) {
     e.preventDefault();
-    if (enabled && !testCommand.trim() && !setupCommand.trim()) {
-      setBanner({
-        kind: "err",
-        text: "Set a test command (or click Auto-detect) before enabling this repository.",
-      });
-      return;
-    }
+    // Enabling with empty commands is fine: the backend auto-detects them.
     setSaving(true);
     setBanner(null);
     try {
@@ -168,9 +177,40 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
       );
       setRepo(updated);
       onRepoUpdated(updated);
-      setBanner({ kind: "ok", text: "Repository configuration saved." });
+      setEnabled(updated.enabled);
+      setSetupCommand(updated.setup_command);
+      setTestCommand(updated.test_command);
+      setDockerImage(updated.docker_image);
+      const detected = updated.auto_detected
+        ? ` Auto-detected ${updated.auto_detected.stack}${
+            updated.auto_detected.file ? ` (${updated.auto_detected.file})` : ""
+          }.`
+        : "";
+      if (updated.enabled && updated.webhook_id === null) {
+        setBanner({
+          kind: "err",
+          text: `Saved and enabled.${detected} GitHub webhook could not be installed (check public GITHUB_WEBHOOK_URL & GITHUB_WEBHOOK_SECRET in backend .env).`,
+        });
+      } else {
+        setBanner({
+          kind: "ok",
+          text: updated.enabled
+            ? `Saved: enabled and webhook installed.${detected}`
+            : "Repository configuration saved.",
+        });
+      }
     } catch (err) {
-      setBanner({ kind: "err", text: friendlyError(err) });
+      if (isConfigRequiredError(err)) {
+        // Keep "enabled" checked: filling the commands and saving finishes it.
+        setBanner({ kind: "err", text: friendlyError(err) });
+        if (setupRef.current) scrollToElement(setupRef.current);
+        return;
+      }
+      setBanner({
+        kind: "err",
+        text: friendlyError(err),
+        reauth: isGitHubReauthError(err),
+      });
     } finally {
       setSaving(false);
     }
@@ -186,7 +226,11 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
         text: "Sandbox setup cache cleared. The next job will reinstall dependencies fresh.",
       });
     } catch (err) {
-      setBanner({ kind: "err", text: friendlyError(err) });
+      setBanner({
+        kind: "err",
+        text: friendlyError(err),
+        reauth: isGitHubReauthError(err),
+      });
     } finally {
       setClearingCache(false);
     }
@@ -212,7 +256,11 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
         });
       }
     } catch (err) {
-      setBanner({ kind: "err", text: friendlyError(err) });
+      setBanner({
+        kind: "err",
+        text: friendlyError(err),
+        reauth: isGitHubReauthError(err),
+      });
     } finally {
       setReinstallingWebhook(false);
     }
@@ -242,6 +290,11 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
           className="rounded-2xl bg-[#FEE2E2] text-[#991B1B] px-4 py-3 text-[13.5px] font-medium"
         >
           {error ?? "Repository not found."}
+          {needsReauth && (
+            <div className="mt-2">
+              <ReconnectGitHubButton />
+            </div>
+          )}
         </div>
       </div>
     );
@@ -412,6 +465,11 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
               }`}
             >
               {banner.text}
+              {banner.reauth && (
+                <div className="mt-2">
+                  <ReconnectGitHubButton />
+                </div>
+              )}
             </div>
           )}
 
@@ -532,6 +590,10 @@ export default function RepoDetail({ callApi, onRepoUpdated }: RepoDetailProps) 
           </div>
         </form>
       </div>
+
+      <section className="bento-card p-6">
+        <WebhookDeliveries repositoryId={repo.id} />
+      </section>
     </div>
   );
 }

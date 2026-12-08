@@ -4,6 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   detectRepoConfig,
   friendlyError,
+  isConfigRequiredError,
+  isGitHubReauthError,
   listReposPage,
   reinstallRepoWebhook,
   syncRepos,
@@ -15,6 +17,7 @@ import Dropdown from "@/components/ui/Dropdown";
 import type { DropdownOption } from "@/components/ui/Dropdown";
 import { RefreshIcon, SearchIcon, SparkIcon } from "@/components/ui/Icons";
 import PaginationBar from "@/components/ui/PaginationBar";
+import ReconnectGitHubButton from "@/components/ui/ReconnectGitHubButton";
 import {
   queryKeys,
   useRepoIssuesCountsQueries,
@@ -64,7 +67,11 @@ export default function Repositories() {
 
   const [syncing, setSyncing] = useState(false);
   const [justSyncedIso, setJustSyncedIso] = useState<string | null>(null);
-  const [banner, setBanner] = useState<{ kind: "ok" | "err"; text: string } | null>(
+  const [banner, setBanner] = useState<{
+    kind: "ok" | "err";
+    text: string;
+    reauth?: boolean;
+  } | null>(
     null,
   );
   const tab = getParam("status", STATUS_TABS, "all");
@@ -80,6 +87,8 @@ export default function Repositories() {
   const [detectingId, setDetectingId] = useState<number | null>(null);
   const [webhookBusyId, setWebhookBusyId] = useState<number | null>(null);
   const [configuringRepo, setConfiguringRepo] = useState<Repository | null>(null);
+  // Set when an enable failed because no commands could be detected.
+  const [configureNote, setConfigureNote] = useState<string | null>(null);
 
   const pageParams = useMemo(
     () => ({
@@ -106,6 +115,19 @@ export default function Repositories() {
     const map: Record<number, number | undefined> = {};
     pageRepos.forEach((repo, idx) => {
       map[repo.id] = issueQueries[idx]?.data?.length;
+    });
+    return map;
+  }, [pageRepos, issueQueries]);
+  // Badge text when the count could not be loaded (e.g. revoked GitHub token).
+  const issueErrors = useMemo(() => {
+    const map: Record<number, string | undefined> = {};
+    pageRepos.forEach((repo, idx) => {
+      const err = issueQueries[idx]?.error;
+      if (err) {
+        map[repo.id] = isGitHubReauthError(err)
+          ? "Reconnect GitHub to load issues"
+          : "Issues unavailable";
+      }
     });
     return map;
   }, [pageRepos, issueQueries]);
@@ -164,17 +186,19 @@ export default function Repositories() {
         text: `Synced ${res.count} ${res.count === 1 ? "repository" : "repositories"} from GitHub.`,
       });
     } catch (err) {
-      setBanner({ kind: "err", text: friendlyError(err) });
+      setBanner({
+        kind: "err",
+        text: friendlyError(err),
+        reauth: isGitHubReauthError(err),
+      });
     } finally {
       setSyncing(false);
     }
   }
 
+  // One toggle does it all: the backend auto-detects missing commands and
+  // installs the webhook. Only an undetectable stack needs the config form.
   async function handleToggle(repo: Repository) {
-    if (!isRepoConfigured(repo)) {
-      setConfiguringRepo(repo);
-      return;
-    }
     const next = !repo.enabled;
     setTogglingId(repo.id);
     setBanner(null);
@@ -183,14 +207,35 @@ export default function Repositories() {
         updateRepo(t, repo.id, { enabled: next }),
       );
       await invalidateRepos();
-      if (next && updated.webhook_id === null) {
+      if (!next) {
+        setBanner({ kind: "ok", text: `${updated.full_name} disabled.` });
+      } else if (updated.webhook_id === null) {
         setBanner({
           kind: "err",
           text: `${updated.full_name} enabled, but GitHub webhook could not be installed (check public GITHUB_WEBHOOK_URL & GITHUB_WEBHOOK_SECRET in backend .env).`,
         });
+      } else {
+        const detected = updated.auto_detected
+          ? ` Auto-detected ${updated.auto_detected.stack}${
+              updated.auto_detected.file ? ` (${updated.auto_detected.file})` : ""
+            }: tests run with "${updated.test_command || updated.setup_command}".`
+          : "";
+        setBanner({
+          kind: "ok",
+          text: `${updated.full_name} enabled and webhook installed.${detected}`,
+        });
       }
     } catch (err) {
-      setBanner({ kind: "err", text: friendlyError(err) });
+      if (isConfigRequiredError(err)) {
+        setConfigureNote(friendlyError(err));
+        setConfiguringRepo(repo);
+        return;
+      }
+      setBanner({
+        kind: "err",
+        text: friendlyError(err),
+        reauth: isGitHubReauthError(err),
+      });
     } finally {
       setTogglingId(null);
     }
@@ -222,7 +267,11 @@ export default function Repositories() {
         text: `Auto-detected ${detected.docker_image} + "${detected.test_command}" for ${repo.name} (${detected.file}).`,
       });
     } catch (err) {
-      setBanner({ kind: "err", text: friendlyError(err) });
+      setBanner({
+        kind: "err",
+        text: friendlyError(err),
+        reauth: isGitHubReauthError(err),
+      });
     } finally {
       setDetectingId(null);
     }
@@ -255,7 +304,11 @@ export default function Repositories() {
         });
       }
     } catch (err) {
-      setBanner({ kind: "err", text: friendlyError(err) });
+      setBanner({
+        kind: "err",
+        text: friendlyError(err),
+        reauth: isGitHubReauthError(err),
+      });
     } finally {
       setWebhookBusyId(null);
     }
@@ -303,6 +356,7 @@ export default function Repositories() {
           }`}
         >
           <span>{banner.text}</span>
+          {banner.reauth && <ReconnectGitHubButton />}
           <button
             type="button"
             onClick={() => setBanner(null)}
@@ -557,7 +611,9 @@ export default function Repositories() {
                           onClick={() => openRepo(repo.id, "issues")}
                           className="font-semibold text-[#141619] underline decoration-black/25 hover:decoration-current bg-transparent border-0 p-0 cursor-pointer"
                         >
-                          {openIssues !== undefined ? `${openIssues} open issues` : "View issues"}
+                          {openIssues !== undefined
+                            ? `${openIssues} open issues`
+                            : (issueErrors[repo.id] ?? "View issues")}
                         </button>
                       </p>
                     </div>
@@ -566,22 +622,18 @@ export default function Repositories() {
                       type="button"
                       role="switch"
                       aria-checked={repo.enabled}
-                      aria-label={
-                        configured
-                          ? `Toggle ${repo.full_name}`
-                          : `Configure ${repo.full_name} before enabling`
-                      }
+                      aria-label={`Toggle ${repo.full_name}`}
                       title={
-                        !configured
-                          ? "Needs setup — click to configure or auto-detect first"
-                          : repo.enabled
-                            ? "Disable repository"
-                            : "Enable repository"
+                        repo.enabled
+                          ? "Disable repository"
+                          : configured
+                            ? "Enable repository"
+                            : "Enable repository (setup and test commands are auto-detected)"
                       }
                       disabled={togglingId === repo.id}
                       onClick={() => handleToggle(repo)}
                       className={`toggle-track border-0 p-0 ${
-                        !configured ? "opacity-40 cursor-not-allowed" : ""
+                        togglingId === repo.id ? "opacity-60 cursor-wait" : ""
                       }`}
                       data-checked={repo.enabled}
                     >
@@ -766,7 +818,9 @@ export default function Repositories() {
                       onClick={() => openRepo(repo.id, "issues")}
                       className="font-semibold text-[#141619] underline decoration-black/25 bg-transparent border-0 p-0 cursor-pointer"
                     >
-                      {openIssues !== undefined ? `${openIssues} open issues` : "View issues"}
+                      {openIssues !== undefined
+                            ? `${openIssues} open issues`
+                            : (issueErrors[repo.id] ?? "View issues")}
                     </button>{" "}
                     ·{" "}
                     {configured ? (
@@ -800,10 +854,17 @@ export default function Repositories() {
                     role="switch"
                     aria-checked={repo.enabled}
                     aria-label={`Toggle ${repo.full_name}`}
+                    title={
+                      repo.enabled
+                        ? "Disable repository"
+                        : configured
+                          ? "Enable repository"
+                          : "Enable repository (setup and test commands are auto-detected)"
+                    }
                     disabled={togglingId === repo.id}
                     onClick={() => handleToggle(repo)}
                     className={`toggle-track border-0 p-0 ${
-                      !configured ? "opacity-40 cursor-not-allowed" : ""
+                      togglingId === repo.id ? "opacity-60 cursor-wait" : ""
                     }`}
                     data-checked={repo.enabled}
                   >
@@ -841,12 +902,26 @@ export default function Repositories() {
       <ConfigureRepoModal
         repo={configuringRepo}
         callApi={callAppApi}
-        onClose={() => setConfiguringRepo(null)}
+        enableOnSave={configureNote !== null}
+        note={configureNote ?? undefined}
+        onClose={() => {
+          setConfiguringRepo(null);
+          setConfigureNote(null);
+        }}
         onSaved={(updated) => {
           void invalidateRepos();
+          if (updated.enabled && updated.webhook_id === null) {
+            setBanner({
+              kind: "err",
+              text: `${updated.full_name} enabled, but GitHub webhook could not be installed (check public GITHUB_WEBHOOK_URL & GITHUB_WEBHOOK_SECRET in backend .env).`,
+            });
+            return;
+          }
           setBanner({
             kind: "ok",
-            text: `Saved sandbox configuration for ${updated.full_name}.`,
+            text: updated.enabled
+              ? `Saved ${updated.full_name}: enabled and webhook installed.`
+              : `Saved sandbox configuration for ${updated.full_name}.`,
           });
         }}
         onViewRepoDetail={(id) => navigate(`/repositories/${id}`)}

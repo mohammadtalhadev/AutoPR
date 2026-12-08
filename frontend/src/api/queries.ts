@@ -15,6 +15,7 @@ import {
   getPullRequestsCounts,
   getSystemHealth,
   getUsage,
+  isGitHubReauthError,
   listGroupedJobsPage,
   listJobsPage,
   listProviders,
@@ -124,7 +125,9 @@ export function useRepoIssuesCountsQueries(
         callAppApi((t, s) => getRepoIssues(t, repo.id, { signal: s }), signal),
       enabled,
       staleTime: 2 * 60_000,
-      retry: 1,
+      // A revoked token fails the same way every time: do not retry it.
+      retry: (failureCount: number, error: Error) =>
+        !isGitHubReauthError(error) && failureCount < 1,
     })),
   });
 }

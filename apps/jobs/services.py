@@ -1,17 +1,15 @@
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
-from apps.github_integration.client import GitHubError, get_issue
+from apps.accounts.models import User
+from apps.github_integration.client import REAUTH_MESSAGE, GitHubError, get_issue
 from apps.github_integration.models import GitHubAccount
 from apps.llm.models import LLMProvider
 from apps.llm.platform import is_platform_llm_enabled, platform_model_id
 
 from .models import Job, JobEvent, PullRequest
 from .quotas import check_job_quotas, check_platform_llm_quota
-
-User = get_user_model()
 
 
 def resolve_job_provider(user, selected_provider):
@@ -98,6 +96,9 @@ def create_job_from_serializer(
                 account.get_access_token(), repo.full_name, issue_number
             )
         except GitHubError as exc:
+            if exc.token_rejected:
+                GitHubAccount.flag_token_rejected(user.id)
+                raise ValidationError({"issue_number": REAUTH_MESSAGE})
             raise ValidationError(
                 {
                     "issue_number": (

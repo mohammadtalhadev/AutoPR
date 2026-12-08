@@ -27,12 +27,30 @@ export interface TokenPair {
 export class ApiError extends Error {
   status: number;
   fieldErrors?: Record<string, string>;
+  /** Machine-readable error code from the backend, when it sends one. */
+  code?: string;
 
-  constructor(status: number, message: string, fieldErrors?: Record<string, string>) {
+  constructor(
+    status: number,
+    message: string,
+    fieldErrors?: Record<string, string>,
+    code?: string,
+  ) {
     super(message);
     this.status = status;
     this.fieldErrors = fieldErrors;
+    this.code = code;
   }
+}
+
+/** Enabling a repo needs commands that could not be auto-detected. */
+export function isConfigRequiredError(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "config_required";
+}
+
+/** GitHub rejected the stored token: the user must reconnect GitHub. */
+export function isGitHubReauthError(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "github_reauth_required";
 }
 
 export function friendlyError(err: unknown): string {
@@ -63,7 +81,9 @@ function readErrors(status: number, data: unknown): ApiError {
     return new ApiError(status, message);
   }
   const body = data as Record<string, unknown>;
+  const code = typeof body.code === "string" ? body.code : undefined;
   for (const [key, value] of Object.entries(body)) {
+    if (key === "code") continue;
     if (Array.isArray(value) && typeof value[0] === "string") {
       fieldErrors[key] = value[0];
     } else if (typeof value === "string") {
@@ -77,7 +97,7 @@ function readErrors(status: number, data: unknown): ApiError {
     message = firstFieldError;
   }
   const hasFieldErrors = Object.keys(fieldErrors).length > 0;
-  return new ApiError(status, message, hasFieldErrors ? fieldErrors : undefined);
+  return new ApiError(status, message, hasFieldErrors ? fieldErrors : undefined, code);
 }
 
 export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {

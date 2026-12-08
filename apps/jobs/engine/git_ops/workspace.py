@@ -10,7 +10,22 @@ from pathlib import Path
 from django.utils.text import slugify
 
 from apps.jobs.engine.agent.errors import JobFailed
+from apps.github_integration.client import REAUTH_MESSAGE
+from apps.github_integration.models import GitHubAccount
 from apps.jobs.models import Job
+
+
+# What git prints when GitHub rejects the token in http.extraHeader.
+_GIT_AUTH_FAILURES = (
+    "authentication failed",
+    "invalid username or password",
+    "bad credentials",
+)
+
+
+def _git_auth_failed(stderr):
+    lowered = stderr.lower()
+    return any(marker in lowered for marker in _GIT_AUTH_FAILURES)
 
 
 def _handle_remove_readonly(func, path, _exc):
@@ -117,6 +132,9 @@ class Workspace:
             timeout=600,
         )
         if result.returncode != 0:
+            if _git_auth_failed(result.stderr):
+                GitHubAccount.flag_token_rejected(self.job.user_id)
+                raise JobFailed(REAUTH_MESSAGE)
             raise JobFailed(f"git clone failed: {self._redact(result.stderr.strip())}")
         self._run_git("checkout", "--quiet", self.job.base_branch)
         if self.job.kind != Job.Kind.REVISION:
@@ -179,5 +197,8 @@ class Workspace:
             timeout=120,
         )
         if result.returncode != 0:
+            if _git_auth_failed(result.stderr):
+                GitHubAccount.flag_token_rejected(self.job.user_id)
+                raise JobFailed(REAUTH_MESSAGE)
             raise JobFailed(f"git push failed: {self._redact(result.stderr.strip())}")
         return sha

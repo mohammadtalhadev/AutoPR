@@ -4,18 +4,16 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
-from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.github_integration.models import GitHubAccount, WebhookDelivery
 from apps.jobs.models import Job, LLMCall, PRComment, PullRequest
 from apps.jobs.tests.test_pipeline import FERNET_KEY
 from apps.repositories.models import Repository
-
-User = get_user_model()
 
 
 @override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)

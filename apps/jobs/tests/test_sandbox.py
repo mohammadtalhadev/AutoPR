@@ -5,11 +5,11 @@ from unittest.mock import patch
 
 import docker
 import requests
-from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
+from apps.accounts.models import User
 from apps.jobs.models import Job
 from apps.repositories.models import Repository
 from apps.jobs.engine.sandbox.prune import clear_repo_cache, parse_setup_image_tag, prune_setup_cache
@@ -20,8 +20,6 @@ from apps.jobs.engine.sandbox.runner import (
     compute_setup_cache_key,
     run_in_sandbox,
 )
-
-User = get_user_model()
 
 
 class FakeContainer:
@@ -448,18 +446,42 @@ class DockerSandboxTests(TestCase):
         sandbox.cleanup()
         self.assertEqual(client.images.removed, [])
 
-    def test_setup_skips_when_cached_image_exists(self):
-        client = FakeDockerClient([(0, b"installed\n")])
+    def test_setup_reruns_on_cached_image_without_commit(self):
+        # node_modules and vendor/ live in the bind-mounted workspace, not in
+        # the committed image, so a fresh clone needs setup again.
+        client = FakeDockerClient([(0, b"up to date\n"), (0, b"2 passed\n")])
         client.images.add("autopr-setup-repo-4-abc123")
         sandbox = DockerSandbox(
             self.repo, client=client, setup_image="autopr-setup-repo-4-abc123"
         )
         result = sandbox.setup("/tmp/ws")
         self.assertEqual(result.exit_code, 0)
-        self.assertIn("cached", result.output)
         self.assertTrue(sandbox.setup_was_cached)
         self.assertTrue(sandbox._setup_image_ready)
-        self.assertEqual(client.containers.calls, [])
+        setup_call = client.containers.calls[0]
+        self.assertEqual(setup_call["image"], "autopr-setup-repo-4-abc123")
+        self.assertEqual(
+            setup_call["command"], ["sh", "-c", "pip install -r requirements.txt"]
+        )
+        self.assertEqual(setup_call["network_mode"], "bridge")
+        self.assertEqual(client.containers.created[0].committed, [])
+        self.assertEqual(client.images.removed, [])
+        sandbox.test("/tmp/ws")
+        self.assertEqual(
+            client.containers.calls[1]["image"], "autopr-setup-repo-4-abc123"
+        )
+
+    def test_setup_failure_on_cached_image_is_reported(self):
+        client = FakeDockerClient([(1, b"npm ERR! network\n")])
+        client.images.add("autopr-setup-repo-4-abc123")
+        sandbox = DockerSandbox(
+            self.repo, client=client, setup_image="autopr-setup-repo-4-abc123"
+        )
+        result = sandbox.setup("/tmp/ws")
+        self.assertEqual(result.exit_code, 1)
+        self.assertFalse(sandbox.setup_was_cached)
+        self.assertFalse(sandbox._setup_image_ready)
+        self.assertEqual(client.containers.created[0].committed, [])
 
     def test_setup_prunes_stale_hash_images(self):
         client = FakeDockerClient([(0, b"installed\n")])

@@ -4,6 +4,9 @@ from rest_framework.generics import get_object_or_404
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.github_integration.errors import GitHubReauthRequired
+from apps.github_integration.models import GitHubAccount
+
 from ..models import Job, PRComment, PullRequest
 from ..serializers import (
     PRCommentSerializer,
@@ -81,6 +84,10 @@ class PullRequestCountsView(APIView):
 class PullRequestRefreshView(APIView):
     def post(self, request):
         updated = refresh_open_prs_for_user(request.user, refresh_fn=refresh_one_pr)
+        if GitHubAccount.objects.filter(
+            user=request.user, token_rejected_at__isnull=False
+        ).exists():
+            raise GitHubReauthRequired()
         return Response({"updated": updated})
 
 

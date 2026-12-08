@@ -5,12 +5,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
-from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.github_integration.checks import check_token_encryption_key
 from apps.github_integration.crypto import decrypt_token, encrypt_token
 from apps.jobs.models import LLMCall
@@ -29,8 +29,6 @@ from apps.llm.client import (
     LLMTokenLimitExceeded,
 )
 from apps.llm.models import LLMProvider, validate_base_url
-
-User = get_user_model()
 
 
 @override_settings(TOKEN_ENCRYPTION_KEY=FERNET_KEY)

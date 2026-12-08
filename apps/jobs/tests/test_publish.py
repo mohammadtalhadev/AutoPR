@@ -6,10 +6,10 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
-from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.jobs.engine.agent.errors import JobFailed
 from apps.jobs.engine.agent.pipeline import JobPipeline
 from apps.jobs.engine.agent.steps import parse_pr_text, publish
@@ -25,7 +25,6 @@ from apps.jobs.engine.sandbox.runner import TestResult
 
 FERNET_KEY = Fernet.generate_key().decode()
 
-User = get_user_model()
 
 FAKE_PR = {
     "number": 57,
@@ -264,6 +263,19 @@ class PublishTests(TestCase):
                 publish(llm, self.job, "diff", "2 passed")
         mock_create.assert_not_called()
         self.assertEqual(PullRequest.objects.count(), 0)
+
+    def test_publish_with_revoked_token_says_reconnect(self):
+        llm = FakeLLM([_pr_text_reply()])
+        with (
+            patch.object(GitHubAccount, "get_access_token", return_value="fake-token"),
+            patch(
+                "apps.github_integration.client.create_pull_request",
+                side_effect=GitHubError("GitHub answered 401: Bad credentials", status=401),
+            ),
+        ):
+            with self.assertRaises(JobFailed) as ctx:
+                publish(llm, self.job, "diff", "2 passed")
+        self.assertIn("Reconnect GitHub", str(ctx.exception))
 
     def test_publish_without_github_account_raises(self):
         GitHubAccount.objects.all().delete()

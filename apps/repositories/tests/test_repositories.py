@@ -1,16 +1,17 @@
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cryptography.fernet import Fernet
-from django.contrib.auth import get_user_model
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
+from apps.github_integration.client import GitHubError
 from apps.github_integration.models import GitHubAccount
 
 from apps.repositories.models import Repository
+from apps.repositories.services import sync_after_github_connect
 
-User = get_user_model()
 
 TEST_KEY = Fernet.generate_key().decode()
 
@@ -107,6 +108,43 @@ class RepositoryTests(TestCase):
         self.assertEqual(response.data[0]["number"], 142)
         self.assertEqual(response.data[0]["labels"], ["bug"])
         self.assertEqual(response.data[0]["author"], "alice")
+
+    @patch("apps.repositories.views.list_repos")
+    def test_sync_with_revoked_token_asks_for_reconnect(self, mock_list):
+        mock_list.side_effect = GitHubError(
+            "GitHub answered 401: Bad credentials", status=401
+        )
+        Repository.objects.create(
+            owner=self.user, github_id=11, name="shop-api", full_name="acme/shop-api"
+        )
+        response = self.client.post(reverse("repository-sync"))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "github_reauth_required")
+        self.assertIn("Reconnect GitHub", response.data["detail"])
+        # Repositories survive; reconnecting swaps the token in place.
+        self.assertTrue(Repository.objects.filter(github_id=11).exists())
+        account = GitHubAccount.objects.get(user=self.user)
+        self.assertIsNotNone(account.token_rejected_at)
+        # Fresh user, as a real request would load (setUp cached the account).
+        self.client.force_authenticate(user=User.objects.get(pk=self.user.pk))
+        me = self.client.get(reverse("me"))
+        self.assertTrue(me.data["github_reauth_required"])
+
+    @patch("apps.repositories.views.list_issues")
+    def test_issues_with_revoked_token_asks_for_reconnect(self, mock_list):
+        mock_list.side_effect = GitHubError("Bad credentials", status=401)
+        repo = Repository.objects.create(
+            owner=self.user, github_id=11, name="shop-api", full_name="acme/shop-api"
+        )
+        response = self.client.get(reverse("repository-issues", args=[repo.id]))
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "github_reauth_required")
+
+    @patch("apps.repositories.views.list_repos")
+    def test_sync_when_github_unreachable_is_bad_gateway(self, mock_list):
+        mock_list.side_effect = GitHubError("Could not reach GitHub", status=0)
+        response = self.client.post(reverse("repository-sync"))
+        self.assertEqual(response.status_code, 502)
 
     def test_repo_list_is_scoped_to_the_caller(self):
         other = User.objects.create_user(
@@ -215,6 +253,7 @@ class WebhookInstallTests(TestCase):
         self.repo = Repository.objects.create(
             owner=self.user, github_id=11, full_name="acme/shop-api",
             name="shop-api", enabled=False, default_branch="main",
+            test_command="pytest -q",
         )
 
     @patch("apps.repositories.views.create_repo_webhook")
@@ -300,6 +339,107 @@ class WebhookInstallTests(TestCase):
 
 
 @override_settings(TOKEN_ENCRYPTION_KEY=TEST_KEY)
+@override_settings(
+    TOKEN_ENCRYPTION_KEY=TEST_KEY,
+    GITHUB_WEBHOOK_URL="https://example.com/hook",
+    GITHUB_WEBHOOK_SECRET="whsec_test",
+)
+class EnableAutoConfigureTests(TestCase):
+    """One toggle: detect commands, save them, enable, install the webhook."""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            email="toggle@example.com", password="secret123"
+        )
+        self.client.force_authenticate(user=self.user)
+        account = GitHubAccount(user=self.user, github_id=3, login="toggle")
+        account.set_access_token("gho_testtoken")
+        account.save()
+        self.repo = Repository.objects.create(
+            owner=self.user, github_id=88, full_name="acme/app",
+            name="app", default_branch="main",
+        )
+
+    def _enable(self, tree=None, side_effect=None):
+        tree = tree or {}
+
+        def fake_get(token, full_name, path):
+            if side_effect:
+                raise side_effect
+            return tree.get(path)
+
+        def fake_list(token, full_name, path=""):
+            if side_effect:
+                raise side_effect
+            if path:
+                return []
+            return [{"name": name, "type": "file"} for name in sorted(tree)]
+
+        with (
+            patch("apps.repositories.views.get_repo_file", side_effect=fake_get),
+            patch("apps.repositories.views.list_repo_contents", side_effect=fake_list),
+            patch(
+                "apps.repositories.views.create_repo_webhook",
+                return_value={"id": 321},
+            ) as mock_hook,
+        ):
+            response = self.client.patch(
+                reverse("repository-detail", args=[self.repo.id]),
+                {"enabled": True},
+                format="json",
+            )
+        return response, mock_hook
+
+    def test_enable_detects_commands_and_installs_webhook(self):
+        response, mock_hook = self._enable(
+            {"app.py": "x = 1\n", "test_app.py": "def test_x(): pass\n"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["auto_detected"]["stack"], "python")
+        self.assertEqual(response.data["webhook_id"], 321)
+        mock_hook.assert_called_once()
+        self.repo.refresh_from_db()
+        self.assertTrue(self.repo.enabled)
+        self.assertEqual(self.repo.test_command, "python -m pytest -q")
+        self.assertEqual(self.repo.docker_image, "python:3.12-slim")
+
+    def test_enable_without_detectable_stack_asks_for_manual_config(self):
+        response, mock_hook = self._enable({"README.md": "hello\n"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["code"], "config_required")
+        mock_hook.assert_not_called()
+        self.repo.refresh_from_db()
+        self.assertFalse(self.repo.enabled)
+
+    def test_enable_with_revoked_token_asks_for_reconnect(self):
+        response, mock_hook = self._enable(
+            side_effect=GitHubError("Bad credentials", status=401)
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.data["code"], "github_reauth_required")
+        mock_hook.assert_not_called()
+
+    def test_enable_with_commands_skips_detection(self):
+        self.repo.test_command = "make test"
+        self.repo.save()
+        with (
+            patch("apps.repositories.views.list_repo_contents") as mock_list,
+            patch(
+                "apps.repositories.views.create_repo_webhook",
+                return_value={"id": 5},
+            ),
+        ):
+            response = self.client.patch(
+                reverse("repository-detail", args=[self.repo.id]),
+                {"enabled": True},
+                format="json",
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("auto_detected", response.data)
+        mock_list.assert_not_called()
+
+
 class RepositoryAutoDetectTests(TestCase):
     def setUp(self):
         self.client = APIClient()
@@ -417,3 +557,43 @@ class RepositoryAutoDetectTests(TestCase):
             mono_res.data["test_command"],
             "cd backend && python -m pytest -q",
         )
+
+
+@override_settings(TOKEN_ENCRYPTION_KEY=TEST_KEY, GITHUB_WEBHOOK_SECRET="whsec")
+class SyncAfterConnectTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="sync@example.com", password="testpass123"
+        )
+
+    def test_syncs_repos_and_installs_missing_webhooks_on_enabled_repos(self):
+        enabled = Repository.objects.create(
+            owner=self.user, github_id=11, name="shop-api",
+            full_name="acme/shop-api", enabled=True,
+        )
+        create_webhook = Mock(return_value={"id": 555})
+        count = sync_after_github_connect(
+            self.user,
+            "gho_tok",
+            fetch_repos=Mock(return_value=REPOS_PAYLOAD),
+            create_webhook=create_webhook,
+        )
+        self.assertEqual(count, 2)
+        self.assertEqual(self.user.repositories.count(), 2)
+        enabled.refresh_from_db()
+        self.assertEqual(enabled.webhook_id, 555)
+        # Only the enabled repo gets a webhook; new repos start disabled.
+        create_webhook.assert_called_once()
+
+    def test_github_failure_is_swallowed(self):
+        Repository.objects.create(
+            owner=self.user, github_id=11, name="shop-api", full_name="acme/shop-api"
+        )
+        count = sync_after_github_connect(
+            self.user,
+            "gho_tok",
+            fetch_repos=Mock(side_effect=GitHubError("down", status=0)),
+            create_webhook=Mock(),
+        )
+        self.assertIsNone(count)
+        self.assertEqual(self.user.repositories.count(), 1)

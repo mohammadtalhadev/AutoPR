@@ -196,9 +196,22 @@ class DockerSandbox:
             return None
         self.setup_was_cached = False
         if self.setup_image and self._image_exists(self.setup_image):
-            self._setup_image_ready = True
-            self.setup_was_cached = True
-            return TestResult(0, "Setup cached: dependencies unchanged.")
+            # The cached image keeps what setup installed outside /workspace
+            # (pip --user packages, Go and Cargo caches, the npm cache). What it
+            # wrote inside /workspace (node_modules, vendor/) was in the bind
+            # mount, so it is not in the image and this job's fresh clone lacks
+            # it. Setup runs again on the cached image to restore it: quick,
+            # because those caches are warm, and nothing is committed.
+            exit_code, output = self._run(
+                workspace,
+                self.repository.setup_command,
+                network=True,
+                image=self.setup_image,
+            )
+            if exit_code == 0:
+                self._setup_image_ready = True
+                self.setup_was_cached = True
+            return TestResult(exit_code, output)
         exit_code, output = self._run(
             workspace,
             self.repository.setup_command,

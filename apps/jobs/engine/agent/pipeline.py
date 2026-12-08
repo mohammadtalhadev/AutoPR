@@ -147,7 +147,7 @@ class JobPipeline:
                     f"Setup failed (exit {setup.exit_code}):\n{setup.tail(lines=20)}"
                 )
             if getattr(self.sandbox, "setup_was_cached", False):
-                self.log.emit("Setup cached: dependencies unchanged.")
+                self.log.emit("Setup complete (cached dependencies reused).")
             else:
                 self.log.emit("Setup complete.")
         if (

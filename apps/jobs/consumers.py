@@ -2,13 +2,12 @@ from urllib.parse import parse_qs
 
 from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
-from django.contrib.auth import get_user_model
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import AccessToken
 
-from .models import Job
+from apps.accounts.models import User
 
-User = get_user_model()
+from .models import Job
 
 
 def get_active_user(user_id):

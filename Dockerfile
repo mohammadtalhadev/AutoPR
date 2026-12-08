@@ -32,11 +32,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+# uid 1000 matches the sandbox user (user="1000:1000" in runner.py), so job
+# containers can read the 0700 workspaces the worker creates.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git \
     libpq5 \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --shell /bin/bash autopr
+    && useradd --create-home --uid 1000 --shell /bin/bash autopr
 
 COPY --from=builder /wheels /wheels
 COPY requirements.txt .

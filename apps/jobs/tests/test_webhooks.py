@@ -5,11 +5,11 @@ from decimal import Decimal
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
-from django.contrib.auth import get_user_model
 from django.db import IntegrityError
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.github_integration.client import BOT_COMMENT_MARKER, GitHubError
 from apps.github_integration.models import GitHubAccount, WebhookDelivery
 from apps.jobs.models import Job, PRComment, PullRequest
@@ -20,8 +20,6 @@ from apps.repositories.models import Repository
 
 FERNET_KEY = Fernet.generate_key().decode()
 WEBHOOK_SECRET = "whsec_test"
-
-User = get_user_model()
 
 
 def _sign(body, secret=WEBHOOK_SECRET):
@@ -345,6 +343,26 @@ class HandleGithubEventTests(TestCase):
         row = PRComment.objects.get()
         self.assertEqual(row.status, PRComment.Status.IGNORED)
         self.assertEqual(row.ignore_reason, "could not verify permission")
+
+    def test_permission_check_with_revoked_token_says_reconnect(self):
+        with (
+            patch(
+                "apps.jobs.tasks.get_collaborator_permission",
+                side_effect=GitHubError("Bad credentials", status=401),
+            ),
+            patch.object(
+                GitHubAccount, "get_access_token", return_value="fake-token"
+            ),
+        ):
+            self._deliver(
+                "issue_comment", self._comment_payload("@autopr fix it")
+            )
+        row = PRComment.objects.get()
+        self.assertEqual(row.status, PRComment.Status.IGNORED)
+        self.assertIn("reconnect GitHub", row.ignore_reason)
+        self.assertTrue(
+            GitHubAccount.objects.filter(token_rejected_at__isnull=False).exists()
+        )
 
     def test_running_revision_blocks_a_new_one(self):
         Job.objects.create(

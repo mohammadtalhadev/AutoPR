@@ -14,6 +14,8 @@ export interface User {
   github_connected: boolean;
   github_login: string | null;
   github_avatar: string | null;
+  /** GitHub refused the stored token; the user must reconnect GitHub. */
+  github_reauth_required?: boolean;
 }
 
 type Detail = { detail: string };
@@ -108,8 +110,12 @@ export function exchangeGitHubAuthCode(code: string) {
   });
 }
 
-export function githubConnect(access: string) {
-  return request<{ authorize_url: string }>("/api/github/connect/", { token: access });
+/** Start linking GitHub. `returnTo` is the app path to come back to. */
+export function githubConnect(access: string, returnTo?: string) {
+  const query = returnTo ? `?return_to=${encodeURIComponent(returnTo)}` : "";
+  return request<{ authorize_url: string }>(`/api/github/connect/${query}`, {
+    token: access,
+  });
 }
 
 export function disconnectGithub(access: string) {

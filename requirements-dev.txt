@@ -1,0 +1,7 @@
+-r requirements.txt
+
+# Type information for editors and type checkers (Pylance/pyright).
+# Not needed to run the app.
+django-stubs==5.2.9
+djangorestframework-stubs==3.16.9
+celery-types==0.26.0

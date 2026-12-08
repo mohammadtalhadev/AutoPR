@@ -9,11 +9,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from cryptography.fernet import Fernet
-from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.accounts.models import User
 from apps.jobs.engine.agent.pipeline import JobPipeline, build_fix_feedback
 from apps.github_integration.models import GitHubAccount
 from apps.jobs.models import Job, JobAttempt, LLMCall
@@ -30,7 +30,6 @@ from apps.jobs.engine.sandbox.runner import TestResult
 
 FERNET_KEY = Fernet.generate_key().decode()
 
-User = get_user_model()
 
 FAKE_PR = {"number": 57, "url": "https://github.com/me/repo/pull/57", "state": "open"}
 
