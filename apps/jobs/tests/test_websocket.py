@@ -63,6 +63,14 @@ class JobConsumerTests(TransactionTestCase):
         self.assertEqual(message["message"], "Hello live")
         await communicator.disconnect()
 
+    async def test_unknown_paths_are_rejected_not_errors(self):
+        # Not a UUID, unknown ws/ path, path outside ws/: all refused cleanly.
+        for path in ("/ws/jobs/1/", "/ws/nope/", "/other/"):
+            communicator = WebsocketCommunicator(application, path)
+            connected, _ = await communicator.connect()
+            self.assertFalse(connected, path)
+            await communicator.wait()
+
     async def test_foreign_user_is_closed(self):
         communicator = self._communicator(
             self.job.id, await self._token(self.other)
