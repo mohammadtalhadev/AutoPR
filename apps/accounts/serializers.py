@@ -2,10 +2,26 @@ from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
 
 from .models import ContactMessage, User
 from .services import register_user
 from .tokens import decode_uid, email_verification_token_generator
+
+
+class RefreshSerializer(TokenRefreshSerializer):
+    """SimpleJWT looks the token's user up with .get(), so a refresh token for
+    a deleted user raised User.DoesNotExist (a 500). Answer it like an
+    inactive account instead: 401, and the frontend signs the user out."""
+
+    def validate(self, attrs):
+        try:
+            return super().validate(attrs)
+        except User.DoesNotExist:
+            raise AuthenticationFailed(
+                self.error_messages["no_active_account"], "no_active_account"
+            )
 
 
 class ContactMessageSerializer(serializers.ModelSerializer):

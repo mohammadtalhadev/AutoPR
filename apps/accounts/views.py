@@ -24,6 +24,7 @@ from .serializers import (
     MeUpdateSerializer,
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
+    RefreshSerializer,
     RegisterSerializer,
     UserSerializer,
     VerifyEmailConfirmSerializer,
@@ -161,6 +162,7 @@ class LoginView(TokenObtainPairView):
 
 class RefreshView(TokenRefreshView):
     throttle_scope = "refresh"
+    serializer_class = RefreshSerializer
 
 
 class GitHubAuthExchangeView(APIView):

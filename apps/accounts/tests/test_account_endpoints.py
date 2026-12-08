@@ -427,6 +427,31 @@ class DeleteAccountTests(TestCase):
         self.assertFalse(User.objects.filter(pk=gh_user.pk).exists())
 
 
+class RefreshDeletedUserTests(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_refresh_for_deleted_user_is_401_not_500(self):
+        user = _make_user()
+        refresh = str(RefreshToken.for_user(user))
+        user.delete()
+        response = APIClient().post(
+            "/api/auth/token/refresh/", {"refresh": refresh}, format="json"
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.data["detail"].code, "no_active_account")
+
+    def test_refresh_for_existing_user_still_works(self):
+        user = _make_user()
+        response = APIClient().post(
+            "/api/auth/token/refresh/",
+            {"refresh": str(RefreshToken.for_user(user))},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("access", response.data)
+
+
 class ContactTests(TestCase):
     def setUp(self):
         cache.clear()
