@@ -234,6 +234,14 @@ class HealthTests(TestCase):
         self.user.save()
         self.client = APIClient()
         self.client.force_authenticate(self.user)
+        # No Celery workers by default, so a real worker on the same broker
+        # (a local dev.ps1 worker) cannot answer. Tests that need workers
+        # patch the control object again.
+        no_workers = MagicMock()
+        no_workers.inspect.return_value.ping.return_value = None
+        patcher = patch("config.celery.app.control", no_workers)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_health_requires_login(self):
         self.client.force_authenticate(user=None)
